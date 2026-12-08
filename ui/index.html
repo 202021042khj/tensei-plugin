@@ -1,0 +1,372 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>tensei</title>
+<style>
+  :root {
+    --ink: #0b1026; --raised: #141a3a; --sunken: #070a1a; --line: rgba(239,231,214,.12); --line-strong: rgba(239,231,214,.22);
+    --washi: #efe7d6; --mist: #8c90ae; --akane: #e3242b; --kin: #c8a15a; --rei: #4fe3d6;
+    --mono: ui-monospace, "Cascadia Code", "SF Mono", Menlo, Consolas, monospace;
+    --sans: system-ui, -apple-system, "Segoe UI", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body { display: flex; flex-direction: column; }
+  #app { flex: 1; min-height: 0; }
+  body { background: var(--ink); color: var(--washi); font: 14px/1.5 var(--sans); -webkit-font-smoothing: antialiased; }
+  button, input, select { font: inherit; color: inherit; }
+  button { cursor: pointer; }
+  :focus-visible { outline: 2px solid var(--rei); outline-offset: 2px; }
+
+  header { display: flex; align-items: center; gap: 16px; padding: 14px 24px; border-bottom: 1px solid var(--line); }
+  .brand { display: flex; align-items: baseline; gap: 8px; margin-right: auto; }
+  .brand b { font-size: 22px; color: var(--akane); font-family: serif; }
+  .brand span { font: 600 13px/1 var(--mono); letter-spacing: .18em; }
+  .chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border: 1px solid var(--line-strong); font: 12px/1.4 var(--mono); color: var(--mist); white-space: nowrap; }
+  .chip strong { color: var(--washi); font-weight: 500; }
+  .chip.ok { border-color: rgba(79,227,214,.4); color: var(--rei); }
+
+  .btn { display: inline-flex; align-items: center; gap: 6px; padding: 8px 14px; border: 1px solid var(--line-strong); background: transparent; transition: background .16s, border-color .16s; }
+  .btn:hover { background: rgba(239,231,214,.06); border-color: rgba(239,231,214,.4); }
+  .btn.primary { background: var(--akane); border-color: var(--akane); color: #fff; font-weight: 600; }
+  .btn.primary:hover { background: #f0393f; }
+  .btn:disabled { opacity: .5; cursor: progress; }
+  .btn.sm { padding: 5px 10px; font-size: 12px; }
+
+  main { display: grid; grid-template-columns: 240px 1fr; height: 100%; }
+  .chip.path { max-width: 340px; }
+  .chip.path strong { overflow: hidden; text-overflow: ellipsis; direction: rtl; text-align: left; }
+  aside { border-right: 1px solid var(--line); padding: 16px 12px; overflow: auto; }
+  .label { font: 11px/1 var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--mist); margin: 4px 8px 12px; }
+  .machine { display: flex; width: 100%; align-items: center; justify-content: space-between; padding: 10px 12px; margin-bottom: 4px; border: 1px solid transparent; background: none; text-align: left; }
+  .machine:hover { background: rgba(239,231,214,.04); }
+  .machine[aria-current="true"] { border-color: var(--line-strong); background: var(--raised); }
+  .machine .name { font-weight: 600; }
+  .machine .me { font: 10px/1 var(--mono); color: var(--kin); margin-left: 6px; }
+  .machine .count { font: 12px var(--mono); color: var(--mist); }
+
+  section.list { overflow: auto; padding: 16px 24px 40px; }
+  .list-head { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
+  .list-head h1 { font-size: 18px; margin: 0; margin-right: auto; }
+  .session { display: grid; grid-template-columns: 92px 1fr auto; gap: 16px; width: 100%; padding: 14px 16px; border: 1px solid var(--line); border-top: none; background: none; text-align: left; transition: background .16s; }
+  .session:first-of-type { border-top: 1px solid var(--line); }
+  .session:hover { background: rgba(239,231,214,.03); }
+  .session[aria-expanded="true"] { background: var(--raised); border-color: var(--line-strong); }
+  .when { font: 12px/1.4 var(--mono); color: var(--mist); }
+  .title { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .sub { font: 12px/1.6 var(--mono); color: var(--mist); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .baton { font: 11px/1 var(--mono); padding: 4px 8px; border: 1px solid var(--line-strong); color: var(--mist); align-self: start; white-space: nowrap; }
+  .baton.here { border-color: rgba(200,161,90,.5); color: var(--kin); }
+  .baton.away { border-color: rgba(227,36,43,.5); color: #ff8a8e; }
+
+  .detail { border: 1px solid var(--line-strong); border-top: none; background: var(--sunken); padding: 18px 20px; display: grid; gap: 14px; }
+  .kv { display: grid; grid-template-columns: 90px 1fr; gap: 6px 12px; font: 12px/1.6 var(--mono); }
+  .kv dt { color: var(--mist); }
+  .kv dd { margin: 0; word-break: break-all; }
+  .field { display: grid; gap: 6px; }
+  .field label { font-size: 12px; color: var(--mist); }
+  .field input, .field select { background: var(--ink); border: 1px solid var(--line-strong); padding: 9px 11px; width: 100%; }
+  .field input:focus { border-color: var(--rei); outline: none; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .cmd { display: flex; align-items: center; gap: 8px; background: var(--ink); border: 1px solid var(--line-strong); padding: 10px 12px; font: 12px/1.6 var(--mono); color: var(--rei); }
+  .cmd code { flex: 1; word-break: break-all; }
+  .note { font-size: 12px; color: var(--mist); }
+  .warn { font-size: 12px; color: #ffb3b5; }
+
+  .empty { padding: 48px 0; text-align: center; color: var(--mist); }
+  .empty b { display: block; color: var(--washi); font-size: 15px; margin-bottom: 6px; }
+
+  /* 첫 설정 */
+  .setup { max-width: 720px; margin: 48px auto; padding: 0 24px; }
+  .setup h1 { font-family: serif; font-size: 34px; margin: 0 0 6px; }
+  .setup h1 em { font-style: normal; color: var(--akane); }
+  .setup > p { color: var(--mist); margin: 0 0 28px; }
+  .choices { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 22px; }
+  .choice { padding: 16px; border: 1px solid var(--line-strong); background: none; text-align: left; display: grid; gap: 6px; }
+  .choice:hover { border-color: rgba(239,231,214,.4); }
+  .choice[aria-pressed="true"] { border-color: var(--akane); background: rgba(227,36,43,.08); }
+  .choice b { font-size: 15px; }
+  .choice span { font-size: 12px; color: var(--mist); }
+  .form { display: grid; gap: 14px; }
+
+  dialog { background: var(--raised); color: var(--washi); border: 1px solid var(--line-strong); padding: 24px; width: min(640px, 92vw); }
+  dialog::backdrop { background: rgba(7,10,26,.75); }
+  dialog h2 { margin: 0 0 8px; font-size: 18px; }
+
+  #toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%) translateY(20px); opacity: 0; background: var(--washi); color: var(--ink); padding: 10px 16px; font-weight: 500; transition: opacity .2s, transform .2s; pointer-events: none; max-width: 80vw; }
+  #toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+  #toast.err { background: var(--akane); color: #fff; }
+
+  @media (max-width: 720px) { main { grid-template-columns: 1fr; height: auto; } aside { border-right: none; border-bottom: 1px solid var(--line); } .choices { grid-template-columns: 1fr; } .session { grid-template-columns: 1fr; } }
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand"><b>転生</b><span>TENSEI</span></div>
+  <div id="status" class="row"></div>
+</header>
+<div id="app"></div>
+
+<dialog id="link-dialog" aria-labelledby="link-title">
+  <h2 id="link-title">다른 PC 연결</h2>
+  <p class="note">다른 PC에 tensei 를 설치한 뒤, 그 PC의 터미널에서 아래 명령을 실행하세요. <b>&lt;다른-PC-이름&gt;</b> 은 그 PC를 부를 이름으로 바꿉니다.</p>
+  <p class="warn">명령에 암호화 키가 들어 있습니다. 메신저·이슈·문서에 붙여 넣지 말고 직접 옮겨 입력하세요.</p>
+  <div id="link-body" class="row" style="margin:14px 0"><button class="btn" id="link-reveal">명령 보기</button></div>
+  <div class="row" style="justify-content:flex-end"><button class="btn" id="link-close">닫기</button></div>
+</dialog>
+
+<div id="toast" role="status" aria-live="polite"></div>
+
+<script>
+"use strict";
+const token = new URLSearchParams(location.search).get("t");
+history.replaceState(null, "", "/"); // 주소창·기록에 토큰을 남기지 않는다.
+
+const $ = (sel, el = document) => el.querySelector(sel);
+function h(tag, props = {}, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (v == null || v === false) continue;
+    if (k === "class") el.className = v;
+    else if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
+    else el.setAttribute(k, v === true ? "" : v);
+  }
+  for (const k of kids.flat()) if (k != null && k !== false) el.append(k instanceof Node ? k : document.createTextNode(String(k)));
+  return el;
+}
+
+async function api(method, url, body) {
+  const r = await fetch(url, { method, headers: { "X-Tensei-Token": token, ...(body ? { "Content-Type": "application/json" } : {}) }, body: body ? JSON.stringify(body) : undefined });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || `요청 실패 (${r.status})`);
+  return j;
+}
+
+let toastTimer;
+function toast(msg, err = false) {
+  const t = $("#toast");
+  t.textContent = msg;
+  t.className = "show" + (err ? " err" : "");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => (t.className = err ? "err" : ""), err ? 6000 : 2400);
+}
+
+async function busy(btn, label, fn) {
+  const old = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = label;
+  try { return await fn(); } catch (e) { toast(e.message, true); } finally { btn.disabled = false; btn.textContent = old; }
+}
+
+async function copy(text) {
+  try { await navigator.clipboard.writeText(text); toast("복사했습니다"); } catch { toast("복사하지 못했습니다. 직접 선택해 복사하세요.", true); }
+}
+
+function ago(iso) {
+  const s = (Date.now() - new Date(iso)) / 1000;
+  if (s < 60) return "방금";
+  if (s < 3600) return `${Math.floor(s / 60)}분 전`;
+  if (s < 86400) return `${Math.floor(s / 3600)}시간 전`;
+  if (s < 86400 * 7) return `${Math.floor(s / 86400)}일 전`;
+  return new Date(iso).toLocaleDateString("ko-KR");
+}
+const base = (p) => (p || "").split(/[\\/]/).filter(Boolean).pop() || p || "-";
+
+const state = { status: null, machines: [], selected: null, sessions: [], open: null };
+
+// ---------- 상단 상태 ----------
+
+function renderStatus() {
+  const s = state.status, el = $("#status");
+  el.replaceChildren();
+  if (!s?.configured) return;
+  el.append(
+    h("span", { class: "chip" }, "이 PC ", h("strong", {}, s.machine)),
+    h("span", { class: "chip path", title: s.label }, s.backend, " · ", h("strong", {}, s.label)),
+    s.encrypted ? h("span", { class: "chip ok" }, "● 암호화") : h("span", { class: "chip" }, "암호화 꺼짐"),
+    h("button", { class: "btn sm", onclick: () => openLink() }, "다른 PC 연결"),
+    h("button", { class: "btn sm", "aria-label": "새로고침", onclick: () => load() }, "↻"),
+  );
+}
+
+// ---------- 첫 설정 ----------
+
+function renderSetup() {
+  const app = $("#app");
+  const form = { backend: "github", machine: state.status?.machine || "", repo: "", host: "", store: "", key: "", encrypt: true };
+  const choices = [
+    ["github", "GitHub", "내 비공개 저장소에 저장. 로그인된 gh 를 씁니다."],
+    ["gitlab", "GitLab", "gitlab.com 또는 회사 GitLab. GITLAB_TOKEN 이 필요합니다."],
+    ["folder", "동기화 폴더", "Syncthing·NAS·드라이브 폴더. 서버 없이."],
+  ];
+  const fields = h("div", { class: "form" });
+
+  function draw() {
+    fields.replaceChildren(...[
+      h("div", { class: "field" }, h("label", { for: "f-machine" }, "이 PC 이름 (영문·숫자·-_.)"),
+        h("input", { id: "f-machine", value: form.machine, placeholder: "office-pc", oninput: (e) => (form.machine = e.target.value) })),
+      form.backend !== "folder" && h("div", { class: "field" }, h("label", { for: "f-repo" }, "저장소 (비워 두면 <내 계정>/tensei-sessions 를 만듭니다)"),
+        h("input", { id: "f-repo", value: form.repo, placeholder: "tensei-sessions", oninput: (e) => (form.repo = e.target.value) })),
+      form.backend === "gitlab" && h("div", { class: "field" }, h("label", { for: "f-host" }, "GitLab 주소 (gitlab.com 이면 비워 두기)"),
+        h("input", { id: "f-host", value: form.host, placeholder: "gitlab.example.com", oninput: (e) => (form.host = e.target.value) })),
+      form.backend === "folder" && h("div", { class: "field" }, h("label", { for: "f-store" }, "동기화 폴더 경로"),
+        h("input", { id: "f-store", value: form.store, placeholder: "D:\\Sync\\tensei", oninput: (e) => (form.store = e.target.value) })),
+      h("div", { class: "field" }, h("label", { for: "f-key" }, "암호화 키 — 다른 PC에서 이미 설정했다면 그 키를 붙여 넣으세요. 처음이면 비워 두면 새로 만듭니다."),
+        h("input", { id: "f-key", type: "password", autocomplete: "off", value: form.key, oninput: (e) => (form.key = e.target.value) })),
+      h("div", { class: "row" },
+        h("button", { class: "btn primary", onclick: (e) => busy(e.currentTarget, "설정 중…", async () => {
+          const r = await api("POST", "/api/setup", form);
+          toast(`${r.label} ${r.created ? "을(를) 만들었습니다" : "에 연결했습니다"}`);
+          await load();
+        }) }, "시작하기")),
+    ].filter(Boolean));
+  }
+
+  app.replaceChildren(h("div", { class: "setup" },
+    h("h1", {}, "세션을 ", h("em", {}, "다른 PC"), "에서 이어가기"),
+    h("p", {}, "대화 기록을 내 저장소에 턴마다 백업하고, 다른 PC에서 원본 그대로 이어받습니다. tensei 는 서버를 운영하지 않습니다."),
+    h("div", { class: "choices", role: "group", "aria-label": "저장소 종류" }, choices.map(([v, t, d]) =>
+      h("button", { class: "choice", "aria-pressed": String(form.backend === v), onclick: (e) => {
+        form.backend = v;
+        for (const b of e.currentTarget.parentElement.children) b.setAttribute("aria-pressed", String(b === e.currentTarget));
+        draw();
+      } }, h("b", {}, t), h("span", {}, d)))),
+    fields,
+  ));
+  draw();
+}
+
+// ---------- 목록 ----------
+
+function renderMain() {
+  const aside = h("aside", {}, h("div", { class: "label" }, "컴퓨터"),
+    state.machines.length ? state.machines.map((m) => h("button", {
+      class: "machine", "aria-current": String(m.machine === state.selected),
+      onclick: () => selectMachine(m.machine),
+    }, h("span", {}, h("span", { class: "name" }, m.machine), m.isThisMachine && h("span", { class: "me" }, "이 PC")), h("span", { class: "count" }, m.sessions)))
+    : h("p", { class: "note", style: "padding:0 8px" }, "아직 백업된 세션이 없습니다. Claude Code 에서 대화를 하면 턴마다 여기에 쌓입니다."));
+
+  const list = h("section", { class: "list" });
+  if (state.selected) {
+    const me = state.selected === state.status.machine;
+    list.append(h("div", { class: "list-head" }, h("h1", {}, state.selected, me ? " (이 PC)" : " 의 세션")));
+    if (!state.sessions.length) list.append(h("div", { class: "empty" }, h("b", {}, "세션이 없습니다")));
+    for (const s of state.sessions) list.append(...sessionRow(s));
+  } else {
+    list.append(h("div", { class: "empty" }, h("b", {}, "왼쪽에서 컴퓨터를 고르세요"), "그 컴퓨터에서 백업된 대화 목록이 나옵니다."));
+  }
+  $("#app").replaceChildren(h("main", {}, aside, list));
+}
+
+function sessionRow(s) {
+  const here = s.holder === state.status.machine;
+  const isOpen = state.open === s.sessionId;
+  const row = h("button", { class: "session", "aria-expanded": String(isOpen), onclick: () => { state.open = isOpen ? null : s.sessionId; renderMain(); } },
+    h("div", { class: "when", title: new Date(s.updatedAt).toLocaleString("ko-KR") }, ago(s.updatedAt)),
+    h("div", { style: "min-width:0" }, h("div", { class: "title" }, s.title), h("div", { class: "sub" }, `${base(s.cwd)} · ${s.messages}개 메시지`)),
+    h("span", { class: "baton" + (here ? " here" : s.holder !== s.machine ? " away" : ""), title: "지금 이 세션을 이어가는 컴퓨터" }, `바통 ${here ? "이 PC" : s.holder}`),
+  );
+  return isOpen ? [row, detail(s)] : [row];
+}
+
+function detail(s) {
+  const box = h("div", { class: "detail" });
+  const fromOther = s.machine !== state.status.machine;
+  let target = s.cwd || "";
+
+  box.append(h("dl", { class: "kv" },
+    h("dt", {}, "작업 경로"), h("dd", {}, s.cwd || "-"),
+    h("dt", {}, "세션 ID"), h("dd", {}, s.sessionId),
+    h("dt", {}, "마지막 백업"), h("dd", {}, new Date(s.updatedAt).toLocaleString("ko-KR")),
+    s.restoredFrom && h("dt", {}, "이어받은 곳"), s.restoredFrom && h("dd", {}, s.restoredFrom),
+  ));
+
+  const result = h("div", { class: "form" });
+  box.append(
+    h("div", { class: "field" }, h("label", { for: `t-${s.sessionId}` }, "이 PC에서 쓸 작업 경로 (다르면 고치세요 — 대화 속 경로도 함께 바뀝니다)"),
+      h("input", { id: `t-${s.sessionId}`, value: target, oninput: (e) => (target = e.target.value) })),
+    h("div", { class: "row" },
+      h("button", { class: "btn primary", onclick: (e) => busy(e.currentTarget, "이어받는 중…", async () => {
+        const r = await api("POST", "/api/restore", { machine: s.machine, sessionId: s.sessionId, targetCwd: target || undefined });
+        result.replaceChildren(
+          h("div", { class: "cmd" }, h("code", {}, r.command), h("button", { class: "btn sm", onclick: () => copy(r.command) }, "복사")),
+          h("div", { class: "row" },
+            r.cwdExists
+              ? h("button", { class: "btn", onclick: (ev) => busy(ev.currentTarget, "여는 중…", async () => { await api("POST", "/api/open-terminal", { cwd: r.cwd, sessionId: r.sessionId }); toast("새 터미널에서 대화를 열었습니다"); }) }, "터미널에서 열기")
+              : h("span", { class: "warn" }, `이 PC에 ${r.cwd} 폴더가 없습니다. 프로젝트를 받은 뒤 위 명령을 실행하세요.`)),
+          h("p", { class: "note" }, "원래 대화 기록 전체를 복원했고 바통을 이 PC로 가져왔습니다. 코드는 따라오지 않으니, 다른 PC에서 바꾼 내용은 git 등으로 먼저 받아 두세요.",
+            r.backupPath ? ` 이 PC에 있던 같은 세션은 ${r.backupPath} 에 보관했습니다.` : ""),
+        );
+        toast("이어받았습니다");
+        await refreshSessions(false);
+      }) }, fromOther ? "이 PC로 이어받기" : "이 PC에 다시 복원"),
+      s.holder !== state.status.machine && h("button", { class: "btn", title: "대화 기록은 옮기지 않고, 이 PC가 이어가도록 표시만 바꿉니다", onclick: (e) => busy(e.currentTarget, "가져오는 중…", async () => {
+        await api("POST", "/api/take", { sessionId: s.sessionId });
+        toast("바통을 이 PC로 가져왔습니다");
+        await refreshSessions();
+      }) }, "바통만 가져오기"),
+    ),
+    result,
+  );
+  return box;
+}
+
+async function selectMachine(m) {
+  state.selected = m;
+  state.open = null;
+  state.sessions = [];
+  renderMain();
+  await refreshSessions();
+}
+
+async function refreshSessions(redraw = true) {
+  try {
+    state.sessions = await api("GET", `/api/sessions?machine=${encodeURIComponent(state.selected)}`);
+  } catch (e) {
+    toast(e.message, true);
+  }
+  if (redraw) renderMain();
+}
+
+// ---------- 다른 PC 연결 ----------
+
+function openLink() {
+  const d = $("#link-dialog");
+  $("#link-body").replaceChildren(h("button", { class: "btn", onclick: async () => {
+    try {
+      const { command } = await api("GET", "/api/link");
+      $("#link-body").replaceChildren(h("div", { class: "cmd", style: "width:100%" }, h("code", {}, command), h("button", { class: "btn sm", onclick: () => copy(command) }, "복사")));
+    } catch (e) { toast(e.message, true); }
+  } }, "명령 보기"));
+  d.showModal();
+}
+$("#link-close").addEventListener("click", () => $("#link-dialog").close());
+
+// ---------- 시작 ----------
+
+async function load() {
+  try {
+    state.status = await api("GET", "/api/status");
+  } catch (e) {
+    $("#app").replaceChildren(h("div", { class: "empty" }, h("b", {}, "대시보드에 연결할 수 없습니다"), e.message));
+    return;
+  }
+  renderStatus();
+  if (!state.status.configured) return renderSetup();
+  try {
+    state.machines = await api("GET", "/api/machines");
+  } catch (e) {
+    state.machines = [];
+    toast(e.message, true);
+  }
+  if (!state.selected) state.selected = (state.machines.find((m) => !m.isThisMachine) || state.machines[0])?.machine ?? null;
+  renderMain();
+  if (state.selected) await refreshSessions();
+}
+load();
+</script>
+</body>
+</html>

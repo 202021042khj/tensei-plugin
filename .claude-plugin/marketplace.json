@@ -1,0 +1,11 @@
+{
+  "name": "tensei-local",
+  "owner": { "name": "tensei" },
+  "plugins": [
+    {
+      "name": "tensei",
+      "source": "./",
+      "description": "Resume Claude Code sessions across your own computers."
+    }
+  ]
+}
