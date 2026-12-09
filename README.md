@@ -25,7 +25,7 @@ tensei 는 서버를 운영하지 않습니다. 대화 기록은 **사용자 본
 ## 대시보드
 
 ```bash
-node bin/tensei.mjs ui
+tensei ui
 ```
 
 브라우저에 대시보드가 열립니다. Claude Code 안에서는 "tensei 대시보드 열어줘" 라고 해도 됩니다.
@@ -40,20 +40,27 @@ node bin/tensei.mjs ui
 ## 설치 (터미널)
 
 ```bash
-# 1. 첫 컴퓨터: 저장소 고르기
-node bin/tensei.mjs init --machine 회사PC --backend github
+# 1. 각 컴퓨터: Claude Code 플러그인과 tensei 명령 설치
+claude plugin marketplace add 202021042khj/tensei-plugin
+claude plugin install tensei@tensei
+npm install -g github:202021042khj/tensei-plugin
+
+# 2. 첫 컴퓨터: 저장소 고르기
+tensei init --machine 회사PC --backend github
 #   또는 --backend gitlab [--host gitlab.example.com]
 #   또는 --backend folder --store "D:/Sync/tensei" --encrypt
 
-# 2. 다른 컴퓨터를 연결할 명령 보기 (암호화 키가 들어 있으니 직접 옮겨 입력하세요)
-node bin/tensei.mjs link
+# 3. 첫 컴퓨터에서 다른 컴퓨터를 연결할 명령 보기 (암호화 키가 들어 있으니 직접 옮겨 입력하세요)
+tensei link
+#   → tensei init --machine <다른-PC-이름> --backend github --repo <계정>/tensei-sessions --key <키>
 
-# 3. Claude Code 에 플러그인 추가 (각 컴퓨터)
-claude plugin marketplace add <이 폴더 경로>
-claude plugin install tensei@tensei-local
+# 4. 다른 컴퓨터에서 그 명령 실행 (<다른-PC-이름> 만 바꿈)
+#   "기존 저장소에 연결, 회사PC 의 기록을 읽을 수 있음" 이 나오면 끝
 ```
 
-개발 중에는 `claude --plugin-dir <이 폴더 경로>` 로 바로 띄워 볼 수 있습니다.
+다른 컴퓨터에서는 `init` 을 새로 하지 말고 3번 명령을 쓰세요. 키 없이 이미 쓰는 저장소에 `init` 하면, tensei 는 새 키를 만들지 않고 멈춥니다. 새 키로는 기존 기록을 읽을 수 없기 때문입니다. `--key` 가 있으면 저장소를 만들지 않고 연결만 하며, 키가 맞지 않으면 아무것도 저장하지 않습니다. 대시보드(`tensei ui`)에서 "다른 PC에서 이미 쓰고 있어요"를 골라 명령을 붙여 넣어도 됩니다.
+
+예전에 `tensei@tensei-local` 로 설치했다면 `claude plugin marketplace remove tensei-local` 로 지우고 위 1번을 다시 실행하세요. 업데이트는 `claude plugin marketplace update tensei` 과 `npm install -g github:202021042khj/tensei-plugin` 을 다시 실행하면 됩니다. 개발 중에는 이 폴더에서 `claude --plugin-dir .` 로 바로 띄워 보고, `node bin/tensei.mjs` 로 CLI 를 쓸 수 있습니다.
 
 ## 쓰기
 
@@ -80,10 +87,19 @@ tensei take <세션ID>     # 대화는 그대로 두고 바통만 가져오기
 - **키를 잃으면 백업을 읽을 수 없습니다.** `~/.tensei/key` 를 안전한 곳에 따로 보관하세요.
 - 경로 변환은 대화 기록 안의 원래 작업 경로 문자열을 새 경로로 바꾸는 방식입니다.
 
+## 버전 올리기
+
+플러그인은 main 브랜치에 푸시하면 바로 배포됩니다. 별도 릴리스는 필요 없습니다.
+
+1. `.claude-plugin/plugin.json` 과 `package.json` 의 `version` 을 함께 올립니다. Claude Code 는 이 값이 바뀌어야 설치된 플러그인을 새로 받습니다.
+2. `CHANGELOG.md` 맨 위에 `## <버전> - YYYY-MM-DD` 칸을 만들고 바뀐 점을 `- ` 목록으로 적습니다 (영어).
+3. main 에 푸시합니다. tensei 사이트의 Download 페이지가 한 시간 안에 새 버전과 패치 노트를 보여 줍니다.
+
 ## 구조
 
 ```
-.claude-plugin/plugin.json       플러그인 정보
+.claude-plugin/plugin.json       플러그인 정보 (version 은 여기서만 관리)
+CHANGELOG.md                     버전별 변경 내용 (사이트 패치 노트)
 .claude-plugin/marketplace.json  로컬 설치용 마켓플레이스
 .mcp.json                        MCP 서버 등록
 hooks/hooks.json                 Stop(턴마다 백업), SessionStart(바통 확인)

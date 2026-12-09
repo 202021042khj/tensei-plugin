@@ -1,6 +1,6 @@
 {
   "name": "tensei",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Back up every Claude Code turn to a shared folder and resume a session from another computer, with a baton so only one computer continues it at a time.",
   "license": "MIT"
 }

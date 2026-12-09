@@ -1,10 +1,13 @@
 #!/usr/bin/env node
 // tensei MCP 서버 — stdio, 줄 단위 JSON-RPC. 외부 패키지 없이 필요한 메서드만 구현한다.
 
+import fs from "node:fs";
 import readline from "node:readline";
 import * as core from "../lib/core.mjs";
 
 const PROTOCOL = "2025-06-18";
+// 버전은 plugin.json 하나에서만 관리한다 (CHANGELOG.md 참고).
+const VERSION = JSON.parse(fs.readFileSync(new URL("../.claude-plugin/plugin.json", import.meta.url), "utf8")).version;
 
 const TOOLS = [
   {
@@ -100,7 +103,7 @@ rl.on("line", async (line) => {
   if (id === undefined) return; // 알림(notifications/*)에는 답하지 않는다.
   try {
     if (method === "initialize") {
-      return send({ id, result: { protocolVersion: params?.protocolVersion ?? PROTOCOL, capabilities: { tools: {} }, serverInfo: { name: "tensei", version: "0.1.0" } } });
+      return send({ id, result: { protocolVersion: params?.protocolVersion ?? PROTOCOL, capabilities: { tools: {} }, serverInfo: { name: "tensei", version: VERSION } } });
     }
     if (method === "ping") return send({ id, result: {} });
     if (method === "tools/list") return send({ id, result: { tools: TOOLS } });

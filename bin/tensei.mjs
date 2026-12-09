@@ -71,9 +71,19 @@ async function hook(kind) {
 async function init() {
   const backend = flag("backend") || (flag("store") ? "folder" : flag("repo") ? "github" : null);
   if (!backend) throw new Error("--backend github|gitlab|folder 중 하나를 고르세요.");
-  const r = await core.setup({ machine: flag("machine"), backend, repo: flag("repo"), host: flag("host"), store: flag("store"), key: flag("key"), encrypt: rest.includes("--encrypt") });
-  print(`✓ 설정 완료: ${r.machine} → ${r.label} (${r.created ? "새로 만듦" : "기존 것 사용"})${r.encrypted ? ", 암호화 켜짐" : ""}`);
-  if (r.createdKey) print("  새 암호화 키를 만들었습니다. 다른 PC를 연결할 때 `tensei link` 로 보이는 명령을 그 PC에서 실행하세요.");
+  const key = flag("key");
+  // --key 가 있으면 다른 PC가 쓰는 저장소에 연결하는 것이다: 저장소를 새로 만들지 않는다.
+  const r = await core.setup({ machine: flag("machine"), backend, repo: flag("repo"), host: flag("host"), store: flag("store"), key, join: !!key, encrypt: rest.includes("--encrypt") });
+  const others = r.otherMachines.join(", ");
+  const how = r.created ? "새로 만듦" : others ? `기존 저장소에 연결, ${others} 의 기록을 읽을 수 있음` : "기존 것 사용";
+  print(`✓ 설정 완료: ${r.machine} → ${r.label} (${how})${r.encrypted ? ", 암호화 켜짐" : ""}`);
+  if (others) print(`  다른 PC의 세션은 Claude Code 에서 "${r.otherMachines[0]} 의 세션 목록 불러와줘" 라고 하거나 \`tensei ui\` 로 볼 수 있습니다.`);
+  if (r.createdKey) {
+    print("\n  새 암호화 키를 만들어 이 PC에 보관했습니다. 다른 PC를 연결하려면:");
+    print("  1. 그 PC에 tensei 플러그인을 설치합니다.");
+    print("  2. 이 PC에서 `tensei link` 를 실행해 연결 명령을 봅니다 (키가 들어 있습니다).");
+    print("  3. 그 명령을 그 PC의 터미널에 직접 입력하거나, 그 PC 대시보드(tensei ui)에서 '다른 PC에서 이미 쓰고 있어요'를 골라 붙여 넣습니다.");
+  }
 }
 
 function link() {

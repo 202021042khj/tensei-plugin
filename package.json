@@ -1,6 +1,6 @@
 {
   "name": "tensei",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Resume Claude Code sessions across your own computers: per-turn backup to a shared folder plus a baton.",
   "type": "module",
   "bin": { "tensei": "bin/tensei.mjs" },

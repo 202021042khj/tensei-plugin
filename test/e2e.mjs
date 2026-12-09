@@ -115,9 +115,15 @@ async function scenario(backend) {
 
   // 키가 다른 PC는 못 읽음
   const C = env("C");
-  await run(C, "init", "--machine", "pcC", ...bArgs.slice(0, -1), "wrong-key");
-  await assert.rejects(run(C, "list", "pcA"), /복호화 실패/);
-  ok("키가 다르면 읽기 실패");
+  await assert.rejects(run(C, "init", "--machine", "pcC", ...bArgs.slice(0, -1), "wrong-key"), /키가 이 저장소와 맞지 않습니다/);
+  ok("키가 다르면 연결 거부");
+  await assert.rejects(run(C, "init", "--machine", "pcC", ...bArgs.slice(0, -2), ...(backend === "folder" ? ["--encrypt"] : [])), /이미 pcA, pcB 의 (암호화된 )?백업이 있습니다/);
+  ok("키 없이 기존 저장소에 init 하면 새 키를 만들지 않고 거부");
+  if (backend !== "folder") {
+    await assert.rejects(run(C, "init", "--machine", "pcC", "--backend", backend, "--repo", "me/no-such-repo", "--key", key), /찾을 수 없습니다/);
+    assert.equal(forge.repos.has("me/no-such-repo"), false);
+    ok("--key 로 연결할 때 없는 저장소는 만들지 않음");
+  }
 
   // MCP
   const mcp = await sh("mcp-server.mjs", [], B, [
