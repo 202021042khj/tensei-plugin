@@ -112,8 +112,8 @@
 
 <dialog id="link-dialog" aria-labelledby="link-title">
   <h2 id="link-title">다른 PC 연결</h2>
-  <p class="note">다른 PC에 tensei 를 설치한 뒤, 그 PC의 터미널에서 아래 명령을 실행하세요. <b>&lt;다른-PC-이름&gt;</b> 은 그 PC를 부를 이름으로 바꿉니다.</p>
-  <p class="warn">명령에 암호화 키가 들어 있습니다. 메신저·이슈·문서에 붙여 넣지 말고 직접 옮겨 입력하세요.</p>
+  <p class="note">다른 PC에 tensei 를 설치한 뒤, 그 PC의 터미널에서 아래 명령을 실행하고, 연결 코드를 물으면 아래 코드를 붙여 넣으세요 (화면에 보이지 않습니다). <b>&lt;다른-PC-이름&gt;</b> 은 그 PC를 부를 이름으로 바꿉니다.</p>
+  <p class="warn">연결 코드는 암호화 키가 든 비밀 값입니다. 메신저·이슈·문서에 붙여 넣지 말고, 명령 줄 인자로도 넣지 마세요.</p>
   <div id="link-body" class="row" style="margin:14px 0"><button class="btn" id="link-reveal">명령 보기</button></div>
   <div class="row" style="justify-content:flex-end"><button class="btn" id="link-close">닫기</button></div>
 </dialog>
@@ -214,11 +214,13 @@ function renderSetup() {
         h("input", { id: "f-host", value: form.host, placeholder: "gitlab.example.com", oninput: (e) => (form.host = e.target.value) })),
       form.backend === "folder" && h("div", { class: "field" }, h("label", { for: "f-store" }, "동기화 폴더 경로"),
         h("input", { id: "f-store", value: form.store, placeholder: "D:\\Sync\\tensei", oninput: (e) => (form.store = e.target.value) })),
-      h("div", { class: "field" }, h("label", { for: "f-key" }, "암호화 키 — 다른 PC에서 이미 설정했다면 그 키를 붙여 넣으세요. 처음이면 비워 두면 새로 만듭니다."),
+      h("div", { class: "field" }, h("label", { for: "f-key" }, "연결 코드 — 다른 PC에서 이미 쓰고 있다면 그 PC의 tensei link 로 나온 코드를 붙여 넣으세요. 처음이면 비워 두면 새 키를 만듭니다."),
         h("input", { id: "f-key", type: "password", autocomplete: "off", value: form.key, oninput: (e) => (form.key = e.target.value) })),
       h("div", { class: "row" },
         h("button", { class: "btn primary", onclick: (e) => busy(e.currentTarget, "설정 중…", async () => {
-          const r = await api("POST", "/api/setup", form);
+          // 연결 코드가 있으면 그 저장소·키로 연결만 한다 (저장소를 새로 만들지 않음).
+          const body = form.key.trim() ? { connect: form.key, machine: form.machine, store: form.store } : { ...form, key: "" };
+          const r = await api("POST", "/api/setup", body);
           toast(`${r.label} ${r.created ? "을(를) 만들었습니다" : "에 연결했습니다"}`);
           await load();
         }) }, "시작하기")),
@@ -337,8 +339,10 @@ function openLink() {
   const d = $("#link-dialog");
   $("#link-body").replaceChildren(h("button", { class: "btn", onclick: async () => {
     try {
-      const { command } = await api("GET", "/api/link");
-      $("#link-body").replaceChildren(h("div", { class: "cmd", style: "width:100%" }, h("code", {}, command), h("button", { class: "btn sm", onclick: () => copy(command) }, "복사")));
+      const { code, command } = await api("GET", "/api/link");
+      $("#link-body").replaceChildren(
+        h("div", { class: "cmd", style: "width:100%" }, h("code", {}, command), h("button", { class: "btn sm", onclick: () => copy(command) }, "복사")),
+        h("div", { class: "cmd", style: "width:100%" }, h("code", {}, code), h("button", { class: "btn sm", onclick: () => copy(code) }, "코드 복사")));
     } catch (e) { toast(e.message, true); }
   } }, "명령 보기"));
   d.showModal();
