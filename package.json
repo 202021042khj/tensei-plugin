@@ -1,7 +1,7 @@
 {
   "name": "tensei",
   "version": "0.2.0",
-  "description": "Resume Claude Code sessions across your own computers: per-turn backup to a shared folder plus a baton.",
+  "description": "Resume Claude Code sessions across your own computers: encrypted periodic backup (one commit per interval) to your own GitHub/GitLab repository or synced folder, plus a baton.",
   "type": "module",
   "bin": { "tensei": "bin/tensei.mjs" },
   "scripts": { "test": "node test/unit.mjs && node test/e2e.mjs" },

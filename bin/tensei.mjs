@@ -11,10 +11,24 @@
 //   tensei list [machine]
 //   tensei pull <machine> <sessionId> [--cwd <경로>]
 //   tensei take <sessionId>
+//   tensei upload [sessionId | --session <id>] [--title <제목>] [--transcript <파일>] [--cwd <경로>]
+//                                     자동 백업 간격과 상관없이 지금 바로 올리고 끝날 때까지 기다리기
+//                                     (세션 ID 없이 실행하면 아직 안 올라간 변경을 모두 올린다. --title 은 세션 하나를 올릴 때만)
+//                                     Claude Code 안에서는 /tensei:upload [제목] 이 지금 대화를 올린다 (MCP 도구 tensei_upload_session)
+//   tensei upload --worker            (훅이 띄우는 백그라운드 업로드 프로세스)
+//   tensei upload --worker --when-due (세션을 끝낼 때 훅이 띄우는 예약 프로세스: 자동 백업 간격이 차면 올린다)
+//   tensei config [--interval <분>] [--lang ko|en|auto]
+//                                     자동 백업 간격(0 = 끄기, 15~1440, 기본 60)과 메시지 언어 보기·바꾸기
+//                                     (auto: Claude Code 의 language 설정 → 대화 내용 → OS 언어 → 영어. lib/i18n.mjs)
+//   tensei delete session <세션 ID | ID 앞부분 | 제목 앞부분> [--machine <이름>] [--yes]
+//                                     저장소에서 세션 하나의 백업을 지우기 (맞는 세션이 여럿이면 지우지 않고 후보를 보여 준다)
+//   tensei delete machine <이름> [--yes]   저장소에서 PC 하나의 기록과 그 PC가 가진 바통을 모두 지우기
+//                                     (둘 다 대화 기록 파일은 지우지 않는다. 확인을 묻고, --yes 면 묻지 않는다)
 //   tensei ui [--port 4377] [--no-open]   이 PC에서만 열리는 대시보드
-//   tensei hook stop|session-start    (훅 전용: stdin 으로 훅 입력 JSON 을 받는다)
+//   tensei hook stop|session-start|session-end    (훅 전용: stdin 으로 훅 입력 JSON 을 받는다)
 
 import * as core from "../lib/core.mjs";
+import { describe, t, useLang } from "../lib/i18n.mjs";
 
 const [cmd, ...rest] = process.argv.slice(2);
 
@@ -47,12 +61,8 @@ function warn(s) {
   console.error(s);
 }
 
-// Stop 훅이 업로드 뒤 보여 주는 한 줄 알림.
-function uploadedMessage(r) {
-  return `✓ tensei: 지금까지의 대화를 저장소에 올렸습니다 (${r.label} · 메시지 ${r.meta.messages}개)`;
-}
-
 // 훅은 실패해도 Claude 작업을 막으면 안 된다. 오류는 알리고 항상 0 으로 끝낸다.
+// 알림은 사용자가 Claude Code 에서 쓰는 언어로 (tensei 설정 → Claude Code 의 language → 이 세션의 최근 요청 → 영어).
 async function hook(kind) {
   let input = {};
   try {
@@ -64,27 +74,35 @@ async function hook(kind) {
   if (!cfg.backend) return; // 설정 전이면 조용히 넘어간다.
   const args = { sessionId: input.session_id, transcriptPath: input.transcript_path, cwd: input.cwd };
   try {
+    useLang({ setting: cfg.lang, cwd: input.cwd, claudeHome: cfg.claudeHome, transcriptPath: input.transcript_path, session: true });
+  } catch {
+    /* 언어를 못 정하면 영어 */
+  }
+  try {
     if (kind === "stop") {
-      const r = await core.backup(cfg, args);
-      // 이번 턴에 대화 조각을 실제로 올렸을 때만 한 줄로 알린다 (변경 없음·설정 전이면 조용히).
-      // label 은 저장소 이름뿐이라 키·토큰이 들어가지 않는다.
-      if (r.status === "uploaded" && r.written > 0) {
-        out({ systemMessage: uploadedMessage(r) });
-      } else if (r.status === "key-changed") {
-        // 다른 PC가 키를 바꿨다. 예전 키로는 올리지 않고 다시 연결하라고 알린다.
-        out({ systemMessage: `⚠ tensei: ${r.message}` });
-      } else if (r.status === "held-elsewhere") {
-        out({ systemMessage: `⚠ tensei: 이 세션은 '${r.baton.holder}' 로 넘어갔습니다 (${r.baton.at}). 여기서 계속하면 대화가 갈라지고, 이 PC의 내용은 올라가지 않습니다. 이 PC에서 계속하려면 \`tensei take ${args.sessionId}\` 로 바통을 가져오세요.` });
-      }
+      // 바뀐 세션을 적어 두기만 하고, 자동 백업 간격이 찼을 때만 백그라운드 업로드 프로세스를 띄운다 (lib/uploader.mjs).
+      // 다 올라간 것만 "올렸습니다"로, 아직이면 "올리는 중"으로 알린다. 그 밖에는 조용히 (세션마다 처음 한 번만 다음 백업 시각).
+      // 알림에는 저장소 이름과 메시지 수만 들어간다 (키·토큰은 들어가지 않는다).
+      const { hookStop } = await import("../lib/uploader.mjs");
+      const msg = await hookStop(cfg, args);
+      if (msg) out({ systemMessage: msg });
+    } else if (kind === "session-end") {
+      // 세션을 끝낼 때 남은 변경을 자동 백업 간격이 찼으면 바로, 아니면 간격이 차는 시각에 올린다 (간격당 커밋 하나는 그대로).
+      // Claude Code 는 이 훅을 hooks.json 의 timeout(10초)까지만 기다리고 출력도 보여 주지 않으므로 업로드·예약 프로세스만 띄운다.
+      const { hookSessionEnd } = await import("../lib/uploader.mjs");
+      await hookSessionEnd(cfg, args);
     } else if (kind === "session-start") {
+      // 꺼지기 전에 다 못 올린 업로드가 있거나 자동 백업 간격이 찼으면 올린다.
+      const { resumePending } = await import("../lib/uploader.mjs");
+      await resumePending(cfg);
       if (!args.sessionId) return;
       const b = await core.getBaton(cfg, args.sessionId);
       if (b && b.holder !== cfg.machine) {
-        out({ systemMessage: `⚠ tensei: 이 세션의 바통은 '${b.holder}' 에 있습니다. 최신 대화는 그쪽에 있을 수 있습니다. "${b.holder} 의 세션 목록 불러와줘" 로 이어받으세요.` });
+        out({ systemMessage: t("hook.batonElsewhere", { holder: b.holder }) });
       }
     }
   } catch (e) {
-    out({ systemMessage: e.code === "KEY_CHANGED" ? `⚠ tensei: ${e.message}` : `tensei: 백업 실패 — ${e.message}` });
+    out({ systemMessage: e.code === "KEY_CHANGED" ? t("hook.warn", { message: describe(e) }) : t("hook.failed", { message: describe(e) }) });
   }
 }
 
@@ -158,11 +176,11 @@ function promptSecret(question) {
           blank = true;
           if (!hinted) {
             hinted = true;
-            process.stderr.write("\n(이어지는 줄을 받는 중… 다 붙여 넣었으면 Enter 를 한 번 더 누르세요) ");
+            process.stderr.write(t("cli.pasteMore"));
           }
           continue;
         }
-        if (ch === "\u0003") return done(new Error("취소했습니다."));
+        if (ch === "\u0003") return done(new Error(t("cli.cancelled")));
         blank = false;
         if (ch === "\u007f" || ch === "\b") s = s.slice(0, -1);
         else s += ch;
@@ -184,105 +202,277 @@ async function confirm(question) {
   }
 }
 
-const KEY_ARG_WARNING =
-  "⚠ tensei: --key 값은 셸 기록(PowerShell 의 PSReadLine, ~/.zsh_history, ~/.bash_history 등)과 프로세스 목록에 남습니다.\n" +
-  "  다음부터는 `tensei join --machine <이름>` 을 실행하고 연결 코드를 붙여 넣으세요. 이미 남은 기록은 직접 지우거나, 걱정되면 `tensei rekey` 로 키를 바꾸세요.";
-
 function reportSetup(r) {
   const others = r.otherMachines.join(", ");
-  const how = r.created ? "새로 만듦" : others ? `기존 저장소에 연결, ${others} 의 기록을 읽을 수 있음` : "기존 것 사용";
-  print(`✓ 설정 완료: ${r.machine} → ${r.label} (${how})${r.encrypted ? ", 암호화 켜짐" : ", 암호화 꺼짐"}`);
-  if (r.plainStore) print("  이 폴더는 암호화 없이 쓰이고 있어서 이 PC도 암호화 없이 씁니다. 켜려면 아무 PC에서나 `tensei rekey` 를 실행하세요.");
-  if (others) print(`  다른 PC의 세션은 Claude Code 에서 "${r.otherMachines[0]} 의 세션 목록 불러와줘" 라고 하거나 \`tensei ui\` 로 볼 수 있습니다.`);
-  if (r.createdKey) {
-    print("\n  새 암호화 키를 만들어 이 PC에 보관했습니다. 다른 PC를 연결하려면:");
-    print("  1. 그 PC에 tensei 플러그인과 tensei 명령을 설치합니다.");
-    print("  2. 이 PC에서 `tensei link` 를 실행해 연결 코드를 봅니다 (키가 들어 있는 비밀 값입니다).");
-    print("  3. 그 PC에서 `tensei join --machine <그-PC-이름>` 을 실행하고, 연결 코드를 물으면 붙여 넣습니다.");
-    print("     또는 그 PC의 대시보드(tensei ui)에서 '다른 PC에서 이미 쓰고 있어요'를 골라 붙여 넣습니다.");
-  }
+  const how = r.created ? t("cli.setup.created") : others ? t("cli.setup.joined", { others }) : t("cli.setup.existing");
+  print(t("cli.setup.done", { machine: r.machine, label: r.label, how, enc: t(r.encrypted ? "cli.setup.encOn" : "cli.setup.encOff") }));
+  if (r.plainStore) print(t("cli.setup.plainStore"));
+  if (r.rejoined) print(t("cli.setup.rejoined", { machine: r.machine }));
+  if (others) print(t("cli.setup.others", { first: r.otherMachines[0] }));
+  if (r.createdKey) print(t("cli.setup.newKey"));
 }
 
 async function init() {
   const backend = flag("backend") || (flag("store") ? "folder" : flag("repo") ? "github" : null);
-  if (!backend) throw new Error("--backend github|gitlab|folder 중 하나를 고르세요.");
+  if (!backend) throw new Error(t("cli.init.backendRequired"));
   const key = flag("key");
   // 예전 방식(0.1). 그대로 되지만 키가 셸 기록에 남는다고 알린다.
-  if (key) warn(KEY_ARG_WARNING);
+  if (key) warn(t("cli.keyArgWarning"));
   // 암호화는 기본으로 켠다. 동기화 폴더만 --no-encrypt 로 끌 수 있다 (--encrypt 는 예전 호환용, 아무 일도 하지 않음).
   const noEncrypt = rest.includes("--no-encrypt");
-  if (noEncrypt) warn("⚠ tensei: --no-encrypt — 대화 기록을 암호화하지 않고 폴더에 그대로 둡니다. 그 폴더를 동기화하는 서비스·기기에서 내용을 읽을 수 있습니다. 나중에 `tensei rekey` 로 암호화를 켤 수 있습니다.");
+  if (noEncrypt) warn(t("cli.init.noEncrypt"));
   // --key 가 있으면 다른 PC가 쓰는 저장소에 연결하는 것이다: 저장소를 새로 만들지 않는다.
   reportSetup(await core.setup({ machine: flag("machine"), backend, repo: flag("repo"), host: flag("host"), store: flag("store"), key, join: !!key, encrypt: !noEncrypt }));
 }
 
 // 연결 코드로 다른 PC가 쓰는 저장소에 연결한다. 코드는 명령 인자로 받지 않는다.
 async function join() {
-  if (positional().length || flag("key")) {
-    throw new Error("연결 코드나 키는 명령 인자로 넣지 마세요 (셸 기록에 남습니다). `tensei join --machine <이 PC 이름>` 만 실행하고, 연결 코드를 물으면 붙여 넣으세요.");
-  }
+  if (positional().length || flag("key")) throw new Error(t("cli.join.noArgs"));
   const machine = flag("machine");
-  if (!machine) throw new Error("--machine <이 PC 이름> 을 적으세요. 다른 PC와 겹치지 않는 영문·숫자 이름입니다.");
-  const code = process.env.TENSEI_CONNECT || (await promptSecret("연결 코드를 붙여 넣고 Enter (처음 PC의 `tensei link` 에 나온 tensei-secret:v1:… 값. 줄이 나뉘어 복사됐어도 그대로 붙여 넣으면 됩니다. 화면에 표시되지 않음): "));
-  if (!code.trim()) throw new Error("연결 코드가 비어 있습니다.");
+  if (!machine) throw new Error(t("cli.join.machineRequired"));
+  const code = process.env.TENSEI_CONNECT || (await promptSecret(t("cli.join.prompt")));
+  if (!code.trim()) throw new Error(t("cli.join.empty"));
+  await confirmGitlabHost(core.parseConnectCode(code));
   reportSetup(await core.setup({ machine, store: flag("store"), connect: code }));
 }
 
+// 연결 코드가 gitlab.com 이 아닌 GitLab 서버를 가리키면, 그 서버로 토큰(TENSEI_GITLAB_TOKEN)을 보내기 전에 확인한다.
+// 다른 사람이 준 연결 코드로 낯선 서버에 토큰을 보내지 않게 하려는 것이다. 터미널이 아니면 --host 로 같은 서버를 적어야 한다.
+async function confirmGitlabHost(link) {
+  const { isDefaultGitlabHost } = await import("../lib/stores.mjs");
+  if (link.backend !== "gitlab" || isDefaultGitlabHost(link.host)) return;
+  if (flag("host")?.trim().toLowerCase() === link.host) return;
+  const q = t("cli.gitlabHost.confirm", { host: link.host });
+  if (!process.stdin.isTTY) throw new Error(t("cli.gitlabHost.needFlag", { host: link.host }));
+  if (!(await confirm(q))) throw new Error(t("cli.gitlabHost.declined"));
+}
+
 function printLink({ code, command, encrypted }) {
-  print(`  1. 그 PC에서 실행:  ${command}`);
-  print("  2. 연결 코드를 물으면 아래 한 줄을 붙여 넣고 Enter (화면에 표시되지 않습니다).");
-  print("     그 PC의 대시보드(tensei ui)에서 '다른 PC에서 이미 쓰고 있어요'를 골라 붙여 넣어도 됩니다.\n");
-  print(encrypted ? "[비밀] 연결 코드 — 암호화 키가 들어 있습니다:" : "연결 코드:");
+  print(t("cli.link.steps", { command }));
+  print(t(encrypted ? "cli.link.secret" : "cli.link.plain"));
   print(code);
-  print("\n⚠ 메신저·메일·이슈·문서에 붙여 넣지 마세요. 명령 줄 인자로도 넣지 마세요 (셸 기록에 남습니다).");
+  print(t("cli.link.warning"));
 }
 
 function link() {
-  print("다른 PC를 이 저장소에 연결하는 방법:\n");
+  print(t("cli.link.intro"));
   printLink(core.linkInfo());
 }
 
 async function rekey(cfg) {
-  print("암호화 키를 새로 만들고, 저장소에 있는 모든 PC의 기록을 새 키로 다시 암호화합니다.");
-  print("  - 끝나면 다른 PC들은 예전 키로 올리지 않고 멈춥니다. 각 PC에서 새 연결 코드로 `tensei join` 을 다시 해야 합니다.");
-  print("  - 도중에 실패하면 저장소의 키는 그대로이고, 지금 키를 계속 쓰면 됩니다.");
-  print("  - 키를 바꾸는 동안에는 다른 PC에서 Claude Code 를 쓰지 마세요.");
-  print("  - GitHub/GitLab 의 예전 커밋 이력에는 예전 키로 암호화된 기록이 남습니다. 키가 유출됐다면 저장소를 새로 만드는 것도 고려하세요.");
+  print(t("cli.rekey.intro"));
   if (!rest.includes("--yes")) {
-    if (!process.stdin.isTTY) throw new Error("확인하려면 `tensei rekey --yes` 로 실행하세요.");
-    if (!(await confirm("\n계속할까요? (y/N) "))) return print("취소했습니다.");
+    if (!process.stdin.isTTY) throw new Error(t("cli.rekey.needYes"));
+    if (!(await confirm(t("cli.rekey.confirm")))) return print(t("cli.cancelled"));
   }
   const r = await core.rekey(cfg, {
     onProgress: (p) => {
-      if (p.phase === "copy") warn(`  다시 암호화하는 중… ${p.done}개`);
-      else if (p.phase === "wait") warn(`  저장소의 요청 한도(rate limit)에 걸려 ${Math.ceil(p.ms / 1000)}초 기다렸다가 이어 갑니다… (창을 닫지 마세요)`);
-      else if (p.phase === "cleanup") warn("  예전 위치의 파일을 지우는 중…");
+      if (p.phase === "wait-upload") warn(t("cli.rekey.waitUpload"));
+      else if (p.phase === "copy") warn(t("cli.rekey.copy", { n: p.done }));
+      else if (p.phase === "wait") warn(t("cli.rekey.rateWait", { seconds: Math.ceil(p.ms / 1000) }));
+      else if (p.phase === "cleanup") warn(t("cli.rekey.cleanup"));
     },
   });
-  const names = (list) => list.slice(0, 5).join(", ") + (list.length > 5 ? ` 외 ${list.length - 5}개` : "");
-  print(`\n✓ 키를 바꿨습니다. 파일 ${r.files}개를 새 키로 옮기고 예전 파일 ${r.removed}개를 정리했습니다 (${r.machines.join(", ") || "기록 없음"}).`);
-  if (r.extra.length) print(`  세션 목록에 없거나 tensei 형식이 아닌 파일 ${r.extra.length}개(동기화 충돌 사본 등)는 옮기지 않고 지웠습니다: ${names(r.extra)}`);
-  if (r.missing.length) warn(`⚠ 세션 목록에는 있는데 저장소에 없던 조각 ${r.missing.length}개가 있었습니다 (그 세션은 이어받기에 실패할 수 있습니다): ${names(r.missing)}`);
+  const names = (list) => list.slice(0, 5).join(", ") + (list.length > 5 ? t("cli.names.more", { n: list.length - 5 }) : "");
+  print(t("cli.rekey.done", { files: r.files, removed: r.removed, machines: r.machines.join(", ") || t("cli.rekey.noRecords") }));
+  if (r.extra.length) print(t("cli.rekey.extra", { n: r.extra.length, names: names(r.extra) }));
+  if (r.missing.length) warn(t("cli.rekey.missing", { n: r.missing.length, names: names(r.missing) }));
   if (r.leftover.length) {
-    warn(`⚠ 예전 위치의 파일 ${r.leftover.length}개를 지우지 못했습니다: ${names(r.leftover)}`);
-    warn(r.wasEncrypted ? "  예전 키로 암호화된 파일이라 새 키로는 쓰이지 않습니다. 직접 지워도 됩니다." : "  암호화되지 않은 대화 기록입니다. 직접 지우세요.");
+    warn(t("cli.rekey.leftover", { n: r.leftover.length, names: names(r.leftover) }));
+    warn(t(r.wasEncrypted ? "cli.rekey.leftoverEnc" : "cli.rekey.leftoverPlain"));
   }
-  print("  이 PC는 이미 새 키를 씁니다. 다른 PC마다 다시 연결하세요:\n");
+  print(t("cli.rekey.reconnect"));
   printLink(r);
+}
+
+// ---------- 지우기 ----------
+// 저장소의 백업만 지운다. 대화 기록 파일은 어느 PC에서도 건드리지 않는다. 확인을 받고(--yes 면 묻지 않음) 지운다.
+
+const deleteNotes = () => [t("cli.delete.note1"), t("cli.delete.note2")];
+
+// expected 가 있으면 그 글자를 그대로 입력해야 지운다 (PC 지우기). 없으면 y/N.
+async function confirmDelete(again, expected) {
+  if (rest.includes("--yes")) return true;
+  if (!process.stdin.isTTY) throw new Error(t("cli.delete.needYes", { command: again }));
+  if (!expected) return confirm(t("cli.delete.confirm"));
+  const readline = await import("node:readline/promises");
+  const rl = readline.createInterface({ input: process.stdin, output: process.stderr });
+  try {
+    return (await rl.question(t("cli.delete.typeName", { name: expected }))).trim() === expected;
+  } finally {
+    rl.close();
+  }
+}
+
+async function del(cfg) {
+  if (!cfg.backend) throw new Error(t("err.notConfiguredInit"));
+  const [what, target] = rest.filter((a, i) => !a.startsWith("--") && rest[i - 1] !== "--machine");
+  if (what === "session") return deleteSessionCmd(cfg, target);
+  if (what === "machine") return deleteMachineCmd(cfg, target);
+  throw new Error(t("cli.delete.usage"));
+}
+
+const sessionLine = (s) =>
+  `${s.machine}  ${s.sessionId}  ${s.title}${s.messages != null ? t("cli.delete.messages", { n: s.messages }) : ""}${s.updatedAt ? `  ${String(s.updatedAt).slice(0, 16).replace("T", " ")}` : ""}`;
+
+async function deleteSessionCmd(cfg, q) {
+  if (!q) throw new Error(t("cli.delete.sessionRequired"));
+  const machine = flag("machine");
+  if (rest.includes("--machine") && (!machine || machine.startsWith("--"))) throw new Error(t("cli.delete.machineFlag"));
+  const found = await core.findSessions(cfg, q, { machine });
+  if (!found.length) throw new Error(t("cli.delete.noMatch", { q, machine }));
+  if (found.length > 1) {
+    const shown = found.slice(0, 10).map((s) => `  ${sessionLine(s)}`).join("\n");
+    throw new Error(t("cli.delete.ambiguous", { q, n: found.length, shown, more: found.length > 10 ? found.length - 10 : 0 }));
+  }
+  const s = found[0];
+  print(t("cli.delete.sessionHeader"));
+  print(`  ${sessionLine(s)}`);
+  print(t("cli.delete.sessionWhat"));
+  print(s.machine === cfg.machine ? t("cli.delete.sessionSelf") : t("cli.delete.sessionOther", { machine: s.machine }));
+  for (const n of deleteNotes()) print(`  - ${n}`);
+  if (!(await confirmDelete(`tensei delete session ${s.sessionId} --machine ${s.machine}`))) return print(t("cli.cancelled"));
+  const r = await core.deleteSession(cfg, { machine: s.machine, sessionId: s.sessionId });
+  print(t("cli.delete.sessionDone", { machine: r.machine, sessionId: r.sessionId, files: r.files, baton: r.batonRemoved }));
+}
+
+async function deleteMachineCmd(cfg, name) {
+  if (!name) throw new Error(t("cli.delete.machineRequired"));
+  const list = await core.listMachines(cfg);
+  const m = list.find((x) => x.machine === name);
+  if (!m) throw new Error(t("cli.delete.machineNotFound", { name, machines: list.map((x) => x.machine) }));
+  print(t("cli.delete.machineHeader", { name, sessions: m.sessions ?? "?" }));
+  if (name === cfg.machine) warn(t("cli.delete.machineSelf", { name }));
+  else print(t("cli.delete.machineOther", { name }));
+  for (const n of deleteNotes()) print(`  - ${n}`);
+  if (!(await confirmDelete(`tensei delete machine ${name}`, name))) return print(t("cli.cancelled"));
+  const r = await core.deleteMachine(cfg, { machine: name });
+  print(t("cli.delete.machineDone", { machine: r.machine, files: r.files, batons: r.batons }));
+  if (r.thisMachine) print(t("cli.delete.machineSelfAfter", { machine: r.machine }));
+}
+
+// 지금 바로 올리기 (자동 백업 간격과 상관없이). 훅이 띄우는 백그라운드 업로드와 같은 대기열·잠금을 쓴다
+// (백그라운드 업로드가 돌고 있으면 그게 끝나기를 기다렸다가 남은 것을 올린다). 대시보드·/tensei:upload 와 같은 함수(uploadNow)를 쓴다.
+async function upload(cfg) {
+  const up = await import("../lib/uploader.mjs");
+  if (rest.includes("--worker")) {
+    // 백그라운드: 다른 업로드 프로세스가 돌고 있으면 끝나기를 기다렸다가 남은 것을 올린다.
+    const { log } = await import("../lib/local.mjs");
+    try {
+      if (rest.includes("--when-due")) await up.runDeferred();
+      else await up.runWorker({ wait: 10 * 60 * 1000 });
+    } catch (e) {
+      log(t("log.workerError", { error: e.message }));
+    }
+    return;
+  }
+  const sessionId = flag("session") ?? positional()[0];
+  if (rest.includes("--session") && (!sessionId || sessionId.startsWith("--"))) throw new Error(t("cli.upload.sessionFlag"));
+  const title = flag("title");
+  if (rest.includes("--title") && (title === undefined || title.startsWith("--") || !core.cleanTitle(title))) throw new Error(t("cli.upload.titleFlag"));
+  if (up.workerAlive()) warn(t("cli.upload.waitWorker"));
+  let last = "";
+  const r = await up.uploadNow(cfg, {
+    sessionId,
+    title,
+    transcriptPath: flag("transcript"),
+    cwd: flag("cwd"),
+    onWait: ({ ms, reason }) => {
+      const seconds = Math.ceil(ms / 1000);
+      warn(t(reason === "gap" ? "cli.upload.waitGap" : "cli.upload.waitRate", { seconds }));
+    },
+    onProgress: ({ sessionId: id, done, total }) => {
+      const s = t("cli.upload.progress", { id, done, total });
+      if (s !== last && total) warn((last = s));
+    },
+    onResult: ({ sessionId: id, result: r }) => {
+      if (r.status === "uploaded") {
+        // written 0 이어도 committed 면 제목 등 세션 정보만 바꿔 커밋한 것이다.
+        if (r.revived) print(t("cli.upload.revived", { id }));
+        print(
+          r.written
+            ? t("cli.upload.uploaded", { id, label: r.label, messages: r.meta.messages, written: r.written })
+            : r.committed
+              ? t("cli.upload.titleOnly", { id })
+              : t("cli.upload.already", { id }),
+        );
+        if (id === sessionId && core.cleanTitle(title)) print(t("cli.upload.title", { title: r.meta.title }));
+      }
+      else if (r.status === "unchanged") print(t("cli.upload.already", { id }));
+      else if (r.status === "held-elsewhere") print(t("cli.upload.held", { id, holder: r.baton.holder }));
+      else if (r.status === "key-changed" || r.status === "machine-deleted") print(t("cli.upload.warn", { message: describe(r) }));
+      else if (r.status === "deleted") print(t("cli.upload.warnId", { id, message: core.sessionDeletedHelp() }));
+      else if (r.status === "no-transcript") print(t("cli.upload.noTranscript", { id }));
+      else {
+        print(t("cli.upload.failed", { id, message: r.message || r.msg ? describe(r) : t("upload.failedDefault") }));
+        process.exitCode = 1;
+      }
+    },
+  });
+  if (r.nothing) print(t("cli.upload.nothing"));
+}
+
+// 자동 백업 간격과 메시지 언어 보기·바꾸기. 언어는 저장소를 설정하기 전에도 바꿀 수 있다.
+async function config(cfg) {
+  const v = flag("interval");
+  if (rest.includes("--interval") && (v === undefined || v.startsWith("--"))) throw new Error(t("cli.config.intervalFlag"));
+  const lang = flag("lang");
+  if (rest.includes("--lang") && (lang === undefined || lang.startsWith("--"))) throw new Error(t("cli.config.langFlag"));
+  if (lang !== undefined) {
+    core.saveLang(lang);
+    // 바꾼 언어로 이어서 알린다
+    cfg = core.loadConfig();
+    useCliLang(cfg);
+    print(langLine(cfg, true));
+    if (v === undefined) return;
+  }
+  if (!cfg.backend) {
+    if (v !== undefined) throw new Error(t("err.notConfiguredInit"));
+    return print(langLine(cfg, false));
+  }
+  const up = await import("../lib/uploader.mjs");
+  const info = v !== undefined ? up.setIntervalMinutes(v) : up.scheduleInfo(cfg);
+  print(scheduleLine(up, info, v !== undefined));
+  if (v === undefined && lang === undefined) print(langLine(cfg, false));
+}
+
+function langLine(cfg, changed) {
+  const info = core.langInfo({}, cfg);
+  return t("cli.config.lang", { ...info, changed });
+}
+
+function scheduleLine(up, info, changed) {
+  const mark = changed ? "✓ " : "";
+  if (!info.interval) return t("cli.sched.off", { mark });
+  const time = up.clockLabel(info.nextAutoAt);
+  const next = info.pending.length ? t("cli.sched.next", { time }) : t("cli.sched.noPending");
+  const end = info.scheduled ? t("cli.sched.endScheduled", { time }) : t("cli.sched.endSame");
+  return t("cli.sched.line", { mark, interval: info.intervalLabel, next, end });
 }
 
 // 토큰이 어디서 오는지 보여 준다. 토큰 값은 보이지 않는다.
 async function tokenInfo(cfg) {
   if (!core.isRemote(cfg)) return undefined;
   const { tokenSource } = await import("../lib/stores.mjs");
-  const t = tokenSource(cfg.backend);
+  const src = tokenSource(cfg.backend, cfg.host);
   const dedicated = cfg.backend === "github" ? "TENSEI_GITHUB_TOKEN" : "TENSEI_GITLAB_TOKEN";
-  if (!t?.source) return "없음";
-  return t.dedicated ? t.source : `${t.source} (계정의 다른 저장소에도 접근할 수 있는 토큰일 수 있습니다. 세션 저장소 전용 토큰을 ${dedicated} 로 설정하는 것을 권합니다)`;
+  if (!src?.source) return t("cli.token.none");
+  return src.dedicated ? src.source : t("cli.token.broad", { source: src.source, dedicated });
+}
+
+// CLI 의 언어: tensei 설정 → Claude Code 의 language (지금 폴더 기준) → OS·터미널 언어 → 영어
+function useCliLang(cfg) {
+  try {
+    useLang({ setting: cfg.lang, cwd: process.cwd(), claudeHome: cfg.claudeHome });
+  } catch {
+    /* 영어 */
+  }
 }
 
 async function main() {
   const cfg = core.loadConfig();
+  // 훅은 훅 입력(대화 기록)으로 따로 정한다
+  if (cmd !== "hook") useCliLang(cfg);
   const pos = positional();
   switch (cmd) {
     case "init":
@@ -295,35 +485,68 @@ async function main() {
       return rekey(cfg);
     case "status": {
       const s = cfg.backend ? core.openStore(cfg) : null;
-      return print({ machine: cfg.machine, backend: cfg.backend, store: s?.label ?? null, encrypted: !!cfg.key, token: await tokenInfo(cfg), config: core.CONFIG_PATH });
+      const up = cfg.backend ? await import("../lib/uploader.mjs") : null;
+      const sched = up?.scheduleInfo(cfg);
+      return print({
+        machine: cfg.machine,
+        backend: cfg.backend,
+        store: s?.label ?? null,
+        encrypted: !!cfg.key,
+        token: await tokenInfo(cfg),
+        config: core.CONFIG_PATH,
+        // 메시지 언어: { setting: ko | en | auto, lang, source }
+        lang: core.langInfo({}, cfg),
+        ...(sched
+          ? {
+              autoBackup: scheduleLine(up, sched, false),
+              interval: sched.interval,
+              nextAutoBackupAt: sched.interval ? sched.nextAutoAt : null,
+              pendingSessions: sched.pending.length,
+              ...(sched.backoffUntil ? { rateLimitedUntil: sched.backoffUntil } : {}),
+              // 이 PC가 저장소에서 지워졌다 (다시 연결하기 전에는 아무것도 올리지 않는다)
+              ...(sched.machineDeleted ? { machineDeleted: true, warning: core.machineDeletedHelp(cfg.machine) } : {}),
+            }
+          : {}),
+      });
     }
     case "machines":
       return print(await core.listMachines(cfg));
     case "list":
       for (const s of await core.listSessions(cfg, pos[0] ?? cfg.machine)) {
-        print(`${s.updatedAt.slice(0, 16).replace("T", " ")}  ${s.sessionId}  [${s.holder}]  ${s.title}  (${s.messages}개)  ${s.cwd}`);
+        print(`${s.updatedAt.slice(0, 16).replace("T", " ")}  ${s.sessionId}  [${s.holder}]  ${s.title}  ${t("cli.list.messages", { n: s.messages })}  ${s.cwd}`);
       }
       return;
-    case "pull":
-      return print(await core.restore(cfg, { machine: pos[0], sessionId: pos[1], targetCwd: flag("cwd") }));
+    case "pull": {
+      const r = await core.restore(cfg, { machine: pos[0], sessionId: pos[1], targetCwd: flag("cwd") });
+      // 원래 PC의 마지막 몇 턴은 아직 올라오지 않았을 수 있다. 얼마나 된 백업인지 알린다.
+      if (r.note) warn(`ⓘ ${r.note}`);
+      if (r.cwdNote) warn(`ⓘ ${r.cwdNote} (${r.cwd})`);
+      return print(r);
+    }
     case "take":
       return print(await core.takeBaton(cfg, pos[0]));
+    case "upload":
+      return upload(cfg);
+    case "config":
+      return config(cfg);
+    case "delete":
+      return del(cfg);
     case "ui": {
       const { startUi } = await import("../lib/ui-server.mjs");
       const ui = await startUi({ port: Number(flag("port")) || 4377, open: !rest.includes("--no-open") });
-      print(`tensei 대시보드: ${ui.url}\n(이 창을 닫거나 Ctrl+C 를 누르면 꺼집니다)`);
+      print(t("cli.ui.running", { url: ui.url }));
       return new Promise(() => {}); // 계속 실행
     }
     case "hook":
       return hook(pos[0]);
     default:
-      print("사용법: tensei ui|init|join|link|rekey|status|machines|list|pull|take|hook");
+      print(t("cli.usage"));
       process.exitCode = 1;
   }
 }
 
 main().catch((e) => {
   if (cmd === "hook") return; // 훅은 절대 실패로 끝내지 않는다.
-  console.error(`tensei: ${e.message}`);
+  console.error(`tensei: ${describe(e)}`);
   process.exitCode = 1;
 });

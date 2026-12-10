@@ -3,24 +3,46 @@ import http from "node:http";
 import crypto from "node:crypto";
 
 export function startMockForge() {
-  const repos = new Map(); // "owner/name" → { private, files: Map<path, Buffer> }
+  // "owner/name" → { private, files: Map<path, Buffer>, head, blobs, trees, commits }
+  //   files: 기본 브랜치 끝의 파일들 (테스트가 직접 고쳐 다른 PC의 쓰기를 흉내 내기도 한다)
+  //   blobs / trees / commits: GitHub git 데이터 API 로 만든 객체. 커밋은 브랜치를 그 커밋으로 옮길 때(PATCH ref) 반영된다.
+  const repos = new Map();
   // messages: 커밋 메시지 (GitHub message / GitLab commit_message). 메타데이터가 새지 않는지 확인한다.
-  // commits: 커밋 수 (contents PUT/DELETE, GraphQL 커밋, GitLab 파일·커밋 API 각각 하나)
-  const stats = { requests: 0, writes: 0, bytesWritten: 0, commits: 0, messages: [] };
+  // commits: 브랜치에 반영된 커밋 수 (contents PUT/DELETE, git 데이터 API 커밋, GitLab 파일·커밋 API 각각 하나)
+  // writes / bytesWritten: 커밋에 들어간 파일 쓰기 수와 크기. blobs: git 데이터 API 로 만든 blob 수.
+  // blobSizes: git 데이터 API 로 만든 blob 마다의 크기 (조각을 다시 보냈는지 확인한다). paths: GitLab 커밋·파일 API 로 쓴 경로.
+  const stats = { requests: 0, writes: 0, bytesWritten: 0, commits: 0, blobs: 0, blobSizes: [], paths: [], messages: [] };
   // limits.rateLimit: 앞으로 이 횟수만큼의 쓰기 요청을 '요청 한도 초과'로 거절한다 (retry-after: 1).
   // limits.listCap: GitHub contents API 폴더 목록을 이 개수로 자른다 (진짜 GitHub 은 1,000개).
-  const limits = { rateLimit: 0, listCap: Infinity };
+  // limits.delayMs / delayMatch: 경로가 delayMatch(정규식, 없으면 전부)에 맞는 요청마다 이만큼 늦게 답한다 (느린 저장소).
+  // limits.raceRef: 앞으로 이 횟수만큼, 브랜치를 옮기기 직전에 다른 PC가 먼저 커밋한 것처럼 만든다 (fast-forward 아님 → 422).
+  // limits.fail: { match, after } — 경로가 match 에 맞는 쓰기 요청을 after 번 받아 준 다음 한 번 502 로 실패시킨다 (업로드 도중 끊김).
+  const limits = { rateLimit: 0, listCap: Infinity, delayMs: 0, delayMatch: null, raceRef: 0, fail: null };
   const commit = (r) => {
     r.head = crypto.randomBytes(20).toString("hex");
     stats.commits++;
   };
   const sha = (b) => crypto.createHash("sha1").update(b).digest("hex");
   const repo = (id) => repos.get(id);
+  const newRepo = (priv) => ({ private: priv, files: new Map(), head: null, blobs: new Map(), trees: new Map(), commits: new Map() });
+  // 파일 묶음을 트리 객체로 저장하고 sha 를 돌려준다.
+  const saveTree = (r, files) => {
+    const t = sha(JSON.stringify([...files].map(([k, v]) => [k, sha(v)]).sort()) + crypto.randomBytes(4).toString("hex"));
+    r.trees.set(t, { files: new Map(files), writes: 0, bytes: 0 });
+    return t;
+  };
 
   const server = http.createServer(async (req, res) => {
     stats.requests++;
+    if (limits.delayMs && (!limits.delayMatch || limits.delayMatch.test(req.url))) await new Promise((r) => setTimeout(r, limits.delayMs));
     const chunks = [];
-    for await (const c of req) chunks.push(c);
+    try {
+      for await (const c of req) chunks.push(c);
+    } catch {
+      // 보내던 쪽이 끊겼다 (테스트가 업로드 프로세스를 죽인 경우). 아무것도 바꾸지 않는다.
+      res.destroy();
+      return;
+    }
     const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString("utf8")) : null;
     if (body?.message && req.method !== "POST") stats.messages.push(body.message);
     if (body?.commit_message) stats.messages.push(body.commit_message);
@@ -32,6 +54,10 @@ export function startMockForge() {
     };
     const p = decodeURIComponent(u.pathname);
     const isWrite = req.method !== "GET" && req.method !== "HEAD" && !/\/(user\/repos|projects)$/.test(p);
+    if (isWrite && limits.fail?.match.test(p) && limits.fail.after-- <= 0) {
+      limits.fail = null;
+      return send(502, { message: "mock: injected failure" });
+    }
     if (isWrite && limits.rateLimit > 0) {
       limits.rateLimit--;
       if (p.startsWith("/gh/")) return send(403, { message: "You have exceeded a secondary rate limit. Please wait a few minutes before you try again." }, { "retry-after": "1" });
@@ -42,30 +68,90 @@ export function startMockForge() {
     if (p.startsWith("/gh/")) {
       if (req.headers.authorization !== "Bearer gh-token") return send(401, { message: "Bad credentials" });
       const gp = p.slice(3);
-      if (gp === "/user") return send(200, { login: "me" });
+      if (gp === "/user") return send(200, { login: "me", name: "Me Tester", html_url: "https://github.com/me", avatar_url: "https://avatars.githubusercontent.com/u/1?v=4", email: "me@example.com" });
       if (gp === "/user/repos" && req.method === "POST") {
-        repos.set(`me/${body.name}`, { private: body.private, files: new Map(), head: null });
+        repos.set(`me/${body.name}`, newRepo(body.private));
         return send(201, {});
       }
-      // GraphQL createCommitOnBranch: 여러 파일을 커밋 하나로
-      if (gp === "/graphql" && req.method === "POST") {
-        const input = body.variables?.input;
-        const r = repo(input?.branch?.repositoryNameWithOwner);
-        if (!r) return send(200, { errors: [{ type: "NOT_FOUND", message: "no repo" }] });
-        if (input.expectedHeadOid !== r.head) return send(200, { errors: [{ type: "STALE_DATA", message: `Expected branch to point to "${input.expectedHeadOid}" but it did not. Pull and try again!` }] });
-        for (const d of input.fileChanges.deletions ?? []) if (!r.files.has(d.path)) return send(200, { errors: [{ message: `A path was requested for deletion which does not exist: ${d.path}` }] });
-        for (const d of input.fileChanges.deletions ?? []) r.files.delete(d.path);
-        for (const a of input.fileChanges.additions ?? []) {
-          const buf = Buffer.from(a.contents, "base64");
-          r.files.set(a.path, buf);
-          stats.writes++;
-          stats.bytesWritten += buf.length;
-        }
-        stats.messages.push(input.message.headline);
-        commit(r);
-        return send(200, { data: { createCommitOnBranch: { commit: { oid: r.head } } } });
+      let m;
+      // ----- git 데이터 API: blob → 트리 → 커밋 → 브랜치 옮기기 -----
+      m = gp.match(/^\/repos\/([^/]+\/[^/]+)\/git\/blobs$/);
+      if (m && req.method === "POST") {
+        const r = repo(m[1]);
+        if (!r) return send(404, {});
+        if (!r.head) return send(409, { message: "Git Repository is empty." });
+        const buf = Buffer.from(body.content, body.encoding === "base64" ? "base64" : "utf8");
+        r.blobs.set(sha(buf), buf);
+        stats.blobs++;
+        stats.blobSizes.push(buf.length);
+        return send(201, { sha: sha(buf) });
       }
-      let m = gp.match(/^\/repos\/([^/]+\/[^/]+)$/);
+      m = gp.match(/^\/repos\/([^/]+\/[^/]+)\/git\/commits\/([0-9a-f]+)$/);
+      if (m && req.method === "GET") {
+        const r = repo(m[1]);
+        if (!r) return send(404, {});
+        // 브랜치 끝 커밋의 트리는 지금 파일들로 만든다 (테스트가 files 를 직접 고친 것도 들어간다).
+        if (m[2] === r.head) return send(200, { sha: r.head, tree: { sha: saveTree(r, r.files) } });
+        const c = r.commits.get(m[2]);
+        return c ? send(200, { sha: m[2], tree: { sha: c.tree } }) : send(404, {});
+      }
+      m = gp.match(/^\/repos\/([^/]+\/[^/]+)\/git\/trees$/);
+      if (m && req.method === "POST") {
+        const r = repo(m[1]);
+        if (!r) return send(404, {});
+        const base = body.base_tree ? r.trees.get(body.base_tree) : { files: new Map() };
+        if (!base) return send(422, { message: "Invalid tree info: base_tree" });
+        const files = new Map(base.files);
+        let writes = 0, bytes = 0;
+        for (const e of body.tree) {
+          if (e.sha === null) {
+            if (!files.has(e.path)) return send(422, { message: `GitRPC::BadObjectState: tree.path ${e.path} does not exist` });
+            files.delete(e.path);
+            continue;
+          }
+          const buf = r.blobs.get(e.sha) ?? [...r.files.values()].find((b) => sha(b) === e.sha);
+          if (!buf) return send(422, { message: "Invalid tree info: tree.sha" });
+          files.set(e.path, buf);
+          writes++;
+          bytes += buf.length;
+        }
+        const t = saveTree(r, files);
+        Object.assign(r.trees.get(t), { writes, bytes });
+        return send(201, { sha: t });
+      }
+      m = gp.match(/^\/repos\/([^/]+\/[^/]+)\/git\/commits$/);
+      if (m && req.method === "POST") {
+        const r = repo(m[1]);
+        if (!r) return send(404, {});
+        if (!r.trees.has(body.tree)) return send(422, { message: "Invalid tree" });
+        const c = crypto.randomBytes(20).toString("hex");
+        r.commits.set(c, { tree: body.tree, parents: body.parents ?? [], message: body.message });
+        return send(201, { sha: c });
+      }
+      m = gp.match(/^\/repos\/([^/]+\/[^/]+)\/git\/refs\/heads\/main$/);
+      if (m && req.method === "PATCH") {
+        const r = repo(m[1]);
+        if (!r) return send(404, {});
+        const c = r.commits.get(body.sha);
+        if (!c) return send(422, { message: "Object does not exist" });
+        if (limits.raceRef > 0) {
+          // 다른 PC가 먼저 커밋했다
+          limits.raceRef--;
+          r.files.set("machines/pcRace/index.json.enc", Buffer.from("race"));
+          commit(r);
+        }
+        if (!body.force && c.parents[0] !== r.head) return send(422, { message: "Update is not a fast forward" });
+        const t = r.trees.get(c.tree);
+        r.files.clear();
+        for (const [k, v] of t.files) r.files.set(k, v);
+        r.head = body.sha;
+        stats.commits++;
+        stats.writes += t.writes;
+        stats.bytesWritten += t.bytes;
+        stats.messages.push(c.message);
+        return send(200, { object: { sha: body.sha } });
+      }
+      m = gp.match(/^\/repos\/([^/]+\/[^/]+)$/);
       if (m) return repo(m[1]) ? send(200, { private: repo(m[1]).private, default_branch: "main" }) : send(404, { message: "Not Found" });
       m = gp.match(/^\/repos\/([^/]+\/[^/]+)\/git\/ref\/heads\/main$/);
       if (m) {
@@ -73,12 +159,15 @@ export function startMockForge() {
         if (!r) return send(404, {});
         return r.head ? send(200, { object: { sha: r.head } }) : send(409, { message: "Git Repository is empty." });
       }
-      m = gp.match(/^\/repos\/([^/]+\/[^/]+)\/git\/trees\/main$/);
-      if (m) {
+      // 트리 목록: 브랜치 이름(main)이면 지금 파일들, 트리 sha 면 그 트리. 하위 폴더까지 (recursive=1) 경로만 준다.
+      m = gp.match(/^\/repos\/([^/]+\/[^/]+)\/git\/trees\/(main|[0-9a-f]+)$/);
+      if (m && req.method === "GET") {
         const r = repo(m[1]);
         if (!r) return send(404, {});
         if (!r.head) return send(409, { message: "Git Repository is empty." });
-        return send(200, { truncated: false, tree: [...r.files.keys()].map((path) => ({ path, type: "blob" })) });
+        const files = m[2] === "main" ? r.files : r.trees.get(m[2])?.files;
+        if (!files) return send(404, {});
+        return send(200, { truncated: false, tree: [...files.keys()].map((path) => ({ path, type: "blob" })) });
       }
       // 원본 바이트는 git blob 으로만 준다.
       m = gp.match(/^\/repos\/([^/]+\/[^/]+)\/git\/blobs\/([0-9a-f]+)$/);
@@ -130,7 +219,7 @@ export function startMockForge() {
     if (p.startsWith("/gl/api/v4")) {
       if (req.headers["private-token"] !== "gl-token") return send(401, { message: "401 Unauthorized" });
       const gp = p.slice("/gl/api/v4".length);
-      if (gp === "/user") return send(200, { username: "me" });
+      if (gp === "/user") return send(200, { username: "me", name: "Me Tester", web_url: `https://${req.headers.host}/me`, avatar_url: `https://${req.headers.host}/uploads/-/system/user/avatar/1/avatar.png`, email: "me@example.com" });
       if (gp === "/projects" && req.method === "POST") {
         repos.set(`me/${body.path}`, { private: body.visibility === "private", files: new Map(), head: null });
         return send(201, {});
@@ -173,6 +262,7 @@ export function startMockForge() {
           else {
             const buf = Buffer.from(a.content, "base64");
             r.files.set(a.file_path, buf);
+            stats.paths.push(a.file_path);
             stats.writes++;
             stats.bytesWritten += buf.length;
           }

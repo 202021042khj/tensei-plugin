@@ -77,6 +77,8 @@
 
   .empty { padding: 48px 0; text-align: center; color: var(--mist); }
   .empty b { display: block; color: var(--washi); font-size: 15px; margin-bottom: 6px; }
+  .empty p { margin: 10px 0 0; }
+  .empty code { font-family: var(--mono); color: var(--washi); border: 1px solid var(--line-strong); padding: 1px 6px; }
 
   /* 첫 설정 */
   .setup { max-width: 720px; margin: 48px auto; padding: 0 24px; }
@@ -122,8 +124,14 @@
 
 <script>
 "use strict";
-const token = new URLSearchParams(location.search).get("t");
-history.replaceState(null, "", "/"); // 주소창·기록에 토큰을 남기지 않는다.
+// 접속 토큰: 주소의 ?t= 에서 읽어 이 탭의 sessionStorage 에만 둔다 (새로고침해도 이어서 쓰고, 탭을 닫으면 사라진다).
+// 주소창·기록에는 남기지 않는다. 대시보드(tensei-fe)와 같은 이름(tensei.token)을 쓴다.
+const TOKEN_KEY = "tensei.token";
+const store = { get() { try { return sessionStorage.getItem(TOKEN_KEY); } catch { return null; } }, set(v) { try { v ? sessionStorage.setItem(TOKEN_KEY, v) : sessionStorage.removeItem(TOKEN_KEY); } catch { /* 저장 못 함 */ } } };
+const fromUrl = new URLSearchParams(location.search).get("t");
+if (fromUrl) store.set(fromUrl);
+const token = fromUrl || store.get();
+history.replaceState(null, "", "/");
 
 const $ = (sel, el = document) => el.querySelector(sel);
 function h(tag, props = {}, ...kids) {
@@ -141,7 +149,11 @@ function h(tag, props = {}, ...kids) {
 async function api(method, url, body) {
   const r = await fetch(url, { method, headers: { "X-Tensei-Token": token, ...(body ? { "Content-Type": "application/json" } : {}) }, body: body ? JSON.stringify(body) : undefined });
   const j = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(j.error || `요청 실패 (${r.status})`);
+  if (!r.ok) {
+    // 지난 실행의 토큰 (서버가 다시 켜져 토큰이 바뀜): 저장한 토큰을 지우고 다시 여는 방법을 안내한다.
+    if (j.code === "BAD_TOKEN") { store.set(null); showReopen(true); }
+    throw new Error(j.error || `요청 실패 (${r.status})`);
+  }
   return j;
 }
 
@@ -229,7 +241,7 @@ function renderSetup() {
 
   app.replaceChildren(h("div", { class: "setup" },
     h("h1", {}, "세션을 ", h("em", {}, "다른 PC"), "에서 이어가기"),
-    h("p", {}, "대화 기록을 내 저장소에 턴마다 백업하고, 다른 PC에서 원본 그대로 이어받습니다. tensei 는 서버를 운영하지 않습니다."),
+    h("p", {}, "대화 기록을 정한 간격마다(기본 1시간) 암호화해 내 저장소에 올리고, 다른 PC에서 원본 그대로 이어받습니다. tensei 는 서버를 운영하지 않습니다."),
     h("div", { class: "choices", role: "group", "aria-label": "저장소 종류" }, choices.map(([v, t, d]) =>
       h("button", { class: "choice", "aria-pressed": String(form.backend === v), onclick: (e) => {
         form.backend = v;
@@ -249,7 +261,7 @@ function renderMain() {
       class: "machine", "aria-current": String(m.machine === state.selected),
       onclick: () => selectMachine(m.machine),
     }, h("span", {}, h("span", { class: "name" }, m.machine), m.isThisMachine && h("span", { class: "me" }, "이 PC")), h("span", { class: "count" }, m.sessions)))
-    : h("p", { class: "note", style: "padding:0 8px" }, "아직 백업된 세션이 없습니다. Claude Code 에서 대화를 하면 턴마다 여기에 쌓입니다."));
+    : h("p", { class: "note", style: "padding:0 8px" }, "아직 백업된 세션이 없습니다. Claude Code 에서 대화를 하면 자동 백업 간격마다(기본 1시간) 여기에 쌓입니다. 바로 올리려면 Claude Code 에서 /tensei:upload 를 입력하세요."));
 
   const list = h("section", { class: "list" });
   if (state.selected) {
@@ -351,11 +363,21 @@ $("#link-close").addEventListener("click", () => $("#link-dialog").close());
 
 // ---------- 시작 ----------
 
+// 토큰이 없거나 지난 실행의 것일 때: 다시 여는 방법 (Claude Code 의 /tensei 또는 터미널의 tensei ui).
+function showReopen(stale) {
+  $("#status").replaceChildren();
+  $("#app").replaceChildren(h("div", { class: "empty" },
+    h("b", {}, stale ? "대시보드 접속이 끝났습니다" : "tensei 가 띄운 주소로 여세요"),
+    stale ? "tensei 대시보드가 다시 켜져 접속 토큰이 바뀌었습니다. 새 주소로 다시 여세요." : "대시보드는 실행할 때마다 새 접속 토큰이 붙은 주소로 열립니다. 이 PC 밖에서는 열리지 않습니다.",
+    h("p", {}, "Claude Code 에서 ", h("code", {}, "/tensei"), " 를 입력하거나, 터미널에서 ", h("code", {}, "tensei ui"), " 를 실행하세요.")));
+}
+
 async function load() {
+  if (!token) return showReopen(false);
   try {
     state.status = await api("GET", "/api/status");
   } catch (e) {
-    $("#app").replaceChildren(h("div", { class: "empty" }, h("b", {}, "대시보드에 연결할 수 없습니다"), e.message));
+    if (!$("#app .empty code")) $("#app").replaceChildren(h("div", { class: "empty" }, h("b", {}, "대시보드에 연결할 수 없습니다"), e.message));
     return;
   }
   renderStatus();
