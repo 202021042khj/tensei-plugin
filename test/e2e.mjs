@@ -14,7 +14,11 @@ const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const forge = await startMockForge();
 const line = (o) => JSON.stringify(o) + "\n";
 const cwdA = "C:\\work\\proj";
-const cwdB = "D:\\home\\proj";
+// 이어받는 쪽 경로는 테스트를 돌리는 PC의 절대 경로여야 한다 (restore 가 이 PC 기준으로 path.resolve 한다).
+const cwdB = process.platform === "win32" ? "D:\\home\\proj" : "/home/proj";
+const reEscape = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, (c) => "\\" + c);
+// 이 PC의 ~/.claude/projects 아래 폴더 이름 (encodeProjectDir 와 같은 규칙)
+const dirB = cwdB.replace(/[^a-zA-Z0-9]/g, "-");
 const ok = (msg) => console.log(`  ✓ ${msg}`);
 
 // stdout 과 stderr 를 함께 돌려준다.
@@ -257,9 +261,9 @@ async function scenario(backend) {
   for (const l of restored.trim().split("\n")) JSON.parse(l);
   assert.ok(!restored.includes("work\\\\proj") && !restored.includes("C:/work/proj"));
   assert.equal(JSON.parse(restored.split("\n")[1]).cwd, cwdB);
-  assert.match(JSON.parse(restored.split("\n")[2]).message.content[0].text, /^D:\\home\\proj\\src\\Hero\.tsx .* D:\\home\\proj\/README\.md/);
+  assert.match(JSON.parse(restored.split("\n")[2]).message.content[0].text, new RegExp(`^${reEscape(cwdB)}\\\\src\\\\Hero\\.tsx .* ${reEscape(cwdB)}/README\\.md`));
   assert.equal(res.baton.holder, "pcB");
-  assert.equal(path.basename(path.dirname(res.transcript)), "D--home-proj");
+  assert.equal(path.basename(path.dirname(res.transcript)), dirB);
   ok("다른 PC로 이어받기: 원본 전체 복원, 경로 변환, 바통 pcB");
 
   // A 가 계속 치면 → 올리지 않고 경고
@@ -334,7 +338,7 @@ async function scenario(backend) {
     assert.ok(!(await bare.text()).includes(t), "페이지에 토큰이 들어 있음");
     assert.equal((await fetch(origin + "/?t=stale")).status, 200, "지난 토큰의 주소에 페이지가 열리지 않음");
     const page = await (await fetch(url)).text();
-    assert.match(page, /<title>tensei( dashboard)?<\/title>/);
+    assert.match(page, /<title>tensei( dashboard)?<\/title>/i);
     const asset = page.match(/\/_next\/static\/[^"']+\.js/)?.[0];
     if (asset) assert.equal((await fetch(origin + asset)).status, 200, "빌드 파일을 서빙하지 못함");
     // 로고 글꼴(転生 TENSEI): 빌드된 CSS 가 가리키는 woff2 가 font/woff2 로 열리고, CSP 가 같은 출처 글꼴을 허용한다.
@@ -358,6 +362,8 @@ async function scenario(backend) {
     }
     assert.notEqual((await fetch(origin + "/..%2F..%2Fpackage.json")).status, 200, "대시보드 폴더 밖 파일이 열림");
     assert.notEqual((await fetch(origin + "/_next/..%2F..%2F..%2Fpackage.json")).status, 200, "대시보드 폴더 밖 파일이 열림");
+    // 대시보드 페이지는 보안 헤더(CSP)를 붙이는 '/' 로만: 다른 이름으로 같은 파일을 헤더 없이 받지 못한다
+    for (const p of ["/index.html", "/INDEX.HTML", "/index.html::$DATA", "/_next/..%2Findex.html"]) assert.equal((await fetch(origin + p)).status, 404, "헤더 없이 페이지가 열림: " + p);
     assert.equal((await fetch(origin + "/api/status")).status, 403, "토큰 없이 API 가 열림");
     const noTok = await fetch(origin + "/api/account");
     assert.equal(noTok.status, 403, "토큰 없이 계정 정보가 열림");
@@ -406,7 +412,7 @@ async function scenario(backend) {
     assert.equal(st.body.machine, "pcB");
     assert.equal(st.body.encrypted, true);
     if (backend === "folder") assert.equal(st.body.token, null);
-    else assert.deepEqual(st.body.token, { source: dedicatedVar, dedicated: true });
+    else assert.deepEqual(st.body.token, { source: dedicatedVar, dedicated: true, saved: false, last4: "oken" });
     // 계정: GET /user 의 로그인·이름·프로필·사진만 (이메일 등은 보내지 않음). folder 는 계정이 없다.
     const acct = await call("GET", "/api/account");
     assert.equal(acct.status, 200);
@@ -423,6 +429,14 @@ async function scenario(backend) {
     }
     assert.equal((await call("GET", "/api/sessions?machine=pcA")).body[0].sessionId, "s1");
     assert.equal((await call("GET", "/api/sessions?machine=..%2F..")).status, 400, "잘못된 이름을 막지 못함");
+    // 다른 PC의 세션 미리보기: 저장소의 마지막 조각을 풀어 사람의 말·Claude 의 답만 (읽기만 하고 바통·파일은 그대로)
+    const pv = await call("GET", "/api/preview?machine=pcA&sessionId=s1");
+    assert.equal(pv.status, 200);
+    assert.equal(pv.body.source, "store");
+    assert.deepEqual(pv.body.turns.slice(0, 2).map((x) => x.role), ["user", "assistant"]);
+    assert.equal(pv.body.turns[0].text, "히어로 영상 자동재생으로 바꿔줘");
+    assert.equal((await call("GET", "/api/preview?machine=..%2F..&sessionId=s1")).status, 400, "잘못된 이름을 막지 못함");
+    assert.equal((await call("GET", "/api/preview?machine=pcA&sessionId=nope")).status >= 400, true);
     const rr = await call("POST", "/api/restore", { machine: "pcA", sessionId: "s1", targetCwd: cwdB });
     assert.equal(rr.body.baton.holder, "pcB");
     // 다른 PC의 세션: 대시보드가 고른 언어로 안내를 만들 수 있게 코드와 원래 PC·마지막 백업 시각을 함께 보낸다
@@ -452,7 +466,7 @@ async function scenario(backend) {
   // ---------- 키 교체 ----------
 
   // B 의 새 세션 (예전 키로 올라감)
-  const trB2 = path.join(T, "B", ".claude", "projects", "D--home-proj", "s2.jsonl");
+  const trB2 = path.join(T, "B", ".claude", "projects", dirB, "s2.jsonl");
   fs.writeFileSync(trB2, line({ type: "user", message: { role: "user", content: "pcB 의 새 세션" } }));
   const inB2 = { session_id: "s2", transcript_path: trB2, cwd: cwdB };
   uploadNotice(await hook(B, "stop", inB2));
@@ -586,7 +600,7 @@ async function plainFolder() {
   const newCode = codeLine(rk);
   assert.ok(decodeCode(newCode).key);
   for (const [k, v] of raw.files()) if (k !== "tensei-key.json") assert.ok(k.endsWith(".enc") && !v.includes(Buffer.from("평문 세션")), `${k} 에 평문`);
-  const trB = path.join(T, "B", ".claude", "projects", "D--home-proj", "p2.jsonl");
+  const trB = path.join(T, "B", ".claude", "projects", dirB, "p2.jsonl");
   fs.mkdirSync(path.dirname(trB), { recursive: true });
   fs.writeFileSync(trB, line({ type: "user", message: { role: "user", content: "B 의 세션" } }));
   const inB = { session_id: "p2", transcript_path: trB, cwd: cwdB };
@@ -628,7 +642,7 @@ async function tampering() {
   raw.write(`machines/pcA/sessions/${evil}/0000.part`, Buffer.from(body));
   assert.doesNotMatch(await run(B, "list", "pcA"), /planted/);
   await assert.rejects(run(B, "pull", "pcA", evil, "--cwd", cwdB), /없습니다|찾지 못했습니다|not found/i);
-  assert.ok(!fs.existsSync(path.join(T, "B", ".claude", "projects", "D--home-proj", `${evil}.jsonl`)), "심어 둔 평문 대화가 복원됨");
+  assert.ok(!fs.existsSync(path.join(T, "B", ".claude", "projects", dirB, `${evil}.jsonl`)), "심어 둔 평문 대화가 복원됨");
   ok("암호화하는 저장소에서는 평문 인덱스·조각을 읽지 않음 (심어 둔 대화를 이어받지 않음)");
 
   // 표식 없이 평문 기록만 있는 폴더: 키가 든 연결 코드로는 연결하지 않는다 (평문으로 떨어뜨리지 않음)
@@ -1287,6 +1301,14 @@ async function deletion(backend) {
   assert.ok(tomb().sessions.pcA.d1);
   ok("다른 PC의 세션 지우기: 조각·찌꺼기·인덱스·바통(암호문+자리표시)을 커밋 하나로, 나머지는 그대로, 삭제 기록은 암호문, 대화 기록 파일은 그대로");
 
+  // 지운 세션·없는 세션의 바통은 가져오지 않는다 (바통을 새로 만들지 않고, 커밋도 없다)
+  const cTake = commits();
+  await assert.rejects(run(A, "take", "d1"), /어느 컴퓨터에도 세션 d1 가 없습니다/);
+  await assert.rejects(run(B, "take", "zzz"), /어느 컴퓨터에도 세션 zzz 가 없습니다/);
+  assert.ok(!raw.files().has("batons/d1.json.enc") && !raw.files().has("batons/zzz.json.enc") && !raw.files().has("batons/zzz.json"), "지운·없는 세션에 바통이 생김");
+  if (backend !== "folder") assert.equal(commits() - cTake, 0);
+  ok("지운 세션·없는 세션은 바통을 가져오지 않음");
+
   // A 의 자동 백업은 d1 을 다시 올리지 않고 한 번만 알린다
   say(d1, "지운 뒤의 턴");
   assert.equal(uploadNotice(await hook(A, d1)), "⚠ tensei: 이 세션은 다른 곳에서 삭제되어 자동 백업하지 않습니다 — 다시 올리려면 /tensei:upload (또는 `tensei upload <세션 ID>`, 대시보드의 '지금 올리기')");
@@ -1607,6 +1629,600 @@ async function language() {
   cleanup(T);
 }
 
+// 토큰 바꾸기 (대시보드 POST /api/token): 틀린·읽기만 되는 토큰은 저장하지 않고, 쓸 수 있는 토큰은 ~/.tensei/tokens.json 에 저장해
+// 환경 변수보다 먼저 쓴다. 계정 캐시를 새 계정으로 바꾸고, 상태에는 출처와 끝 4글자만. 응답 어디에도 토큰 값이 없다.
+async function tokenChange(backend) {
+  forge.repos.clear();
+  const { T, A, B, run } = await twoPcs(backend, `token-${backend}`);
+  console.log(`\n[${backend}, 토큰 바꾸기]`);
+  const p = backend === "github" ? "gh" : "gl";
+  const envVar = backend === "github" ? "GITHUB_TOKEN" : "GITLAB_TOKEN";
+  const tokensFile = path.join(B.TENSEI_HOME, "tokens.json");
+  const secrets = [`${p}-wrong-token`, `${p}-read-token`, `${p}-readscope-token`, `${p}-other-token`];
+  const { spawn } = await import("node:child_process");
+  const ui = spawn(process.execPath, [path.join(root, "bin", "tensei.mjs"), "ui", "--no-open", "--port", String(40000 + Math.floor(Math.random() * 20000))], { env: B });
+  let uiOut = "";
+  try {
+    const url = await new Promise((resolve, reject) => {
+      ui.stdout.on("data", (d) => { uiOut += d; const m = uiOut.match(/http:\/\/127\.0\.0\.1:\d+\/\?t=[\w-]+/); if (m) resolve(m[0]); });
+      ui.stderr.on("data", (d) => { uiOut += d; });
+      ui.on("exit", () => reject(new Error("대시보드가 바로 꺼짐: " + uiOut)));
+    });
+    const origin = new URL(url).origin, t = new URL(url).searchParams.get("t");
+    const call = async (method, pth, body, token = t) => {
+      const r = await fetch(origin + pth, { method, headers: { "X-Tensei-Token": token, "Content-Type": "application/json" }, body: body && JSON.stringify(body) });
+      const text = await r.text();
+      for (const s of secrets) assert.ok(!text.includes(s), `응답에 토큰이 들어감: ${pth}`);
+      return { status: r.status, body: JSON.parse(text) };
+    };
+
+    assert.deepEqual((await call("GET", "/api/status")).body.token, { source: envVar, dedicated: false, saved: false, last4: "oken" });
+    assert.equal((await call("GET", "/api/account")).body.login, "me");
+
+    // 대시보드 토큰 없이는 안 된다
+    assert.equal((await call("POST", "/api/token", { backend, token: `${p}-other-token` }, "wrong")).status, 403);
+    // 실패: 형식·종류·틀린 토큰·쓰기 권한. 아무것도 저장하지 않는다.
+    const fails = [
+      [{}, "BACKEND_INVALID"],
+      [{ backend: "folder", token: `${p}-other-token` }, "BACKEND_INVALID"],
+      [{ backend, token: "" }, "TOKEN_EMPTY"],
+      [{ backend, token: "  " }, "TOKEN_EMPTY"],
+      [{ backend, token: "a b c d e f g h" }, "TOKEN_INVALID"],
+      [{ backend, token: `${p}-wrong-token` }, "TOKEN_INVALID"],
+      [{ backend, token: `${p}-read-token` }, "TOKEN_NO_WRITE"],
+      ...(backend === "gitlab" ? [[{ backend, token: "gl-readscope-token" }, "TOKEN_NO_WRITE"], [{ backend, token: "gl-other-token", host: "gitlab.com@evil.example" }, "GITLAB_HOST_INVALID"]] : []),
+    ];
+    for (const [body, code] of fails) {
+      const r = await call("POST", "/api/token", body);
+      assert.equal(r.status, 400, `${code}: ${JSON.stringify(r.body)}`);
+      assert.equal(r.body.code, code, JSON.stringify(r.body));
+      assert.ok(r.body.error);
+    }
+    assert.deepEqual((await call("POST", "/api/token", { backend, token: `${p}-read-token` })).body.params, { backend, repo: "me/tensei-sessions" });
+    assert.deepEqual((await call("POST", "/api/token", { backend, token: `${p}-wrong-token` })).body.params, { backend, status: 401 });
+    assert.ok(!fs.existsSync(tokensFile), "확인에 실패했는데 토큰을 저장함");
+    assert.equal((await call("GET", "/api/status")).body.token.saved, false);
+    ok("실패: 형식·종류·틀린 토큰(401)·쓰기 권한 없음, 아무것도 저장하지 않고 응답에 토큰 없음");
+
+    // 성공: 새 계정이 바로 보인다 (계정 캐시를 버리고 새 값으로)
+    const site = backend === "github" ? "https://github.com" : `https://${new URL(forge.base).host}`;
+    const okRes = await call("POST", "/api/token", { backend, token: `${p}-other-token` });
+    assert.equal(okRes.status, 200, JSON.stringify(okRes.body));
+    assert.deepEqual(okRes.body.token, { source: "tensei", dedicated: true, saved: true, last4: "oken" });
+    assert.deepEqual(okRes.body.account, {
+      backend, login: "other", name: "Other Person", profileUrl: `${site}/other`, source: "user",
+      avatarUrl: backend === "github" ? "https://avatars.githubusercontent.com/u/1?v=4" : `${site}/uploads/-/system/user/avatar/1/avatar.png`,
+    });
+    const before = forge.stats.requests;
+    assert.deepEqual((await call("GET", "/api/account")).body, okRes.body.account, "계정 캐시가 예전 계정 그대로");
+    assert.equal(forge.stats.requests, before, "바꾼 뒤 계정을 다시 물음");
+    assert.deepEqual((await call("GET", "/api/status")).body.token, { source: "tensei", dedicated: true, saved: true, last4: "oken" });
+    assert.ok(fs.existsSync(tokensFile));
+    if (process.platform !== "win32") assert.equal(fs.statSync(tokensFile).mode & 0o777, 0o600);
+    assert.ok(!fs.existsSync(path.join(A.TENSEI_HOME, "tokens.json")), "다른 PC에 저장됨");
+    assert.ok(!uiOut.includes(`${p}-other-token`), "대시보드 출력에 토큰이 찍힘");
+    ok("성공: tokens.json 에 저장(다른 곳엔 없음), 응답·상태에는 출처와 끝 4글자만, 계정 캐시를 새 계정으로");
+  } finally {
+    ui.kill();
+  }
+  assert.ok(!uiOut.includes(`${p}-other-token`), "대시보드 출력에 토큰이 찍힘");
+  const logs = path.join(B.TENSEI_HOME, "logs");
+  for (const f of (fs.existsSync(logs) ? fs.readdirSync(logs, { recursive: true }) : []).filter((f) => f.endsWith(".log")))
+    assert.ok(!fs.readFileSync(path.join(logs, f), "utf8").includes(`${p}-other-token`), "로그에 토큰이 남음");
+
+  // 저장한 토큰이 환경 변수보다 먼저: 환경 변수 토큰이 틀려도 B 의 CLI·MCP·업로드가 된다
+  const Bbad = { ...B, [envVar]: "bad-env-token" };
+  const st = JSON.parse(await run(Bbad, "status"));
+  assert.match(st.token, /tokens\.json.*…oken/);
+  assert.ok(!JSON.stringify(st).includes(`${p}-other-token`));
+  const tb = transcript(Bbad, "tk1", "저장한 토큰으로 올리기");
+  assert.match(await run(Bbad, "upload", "tk1"), /✓ tk1: 저장소에 올렸습니다/);
+  const ls = await mcpCall(A, "tensei_list_sessions", { machine: "pcB" });
+  assert.equal(ls.isError, false, ls.text);
+  assert.ok(ls.json.some((s) => s.sessionId === tb.session_id));
+  // A 는 저장한 토큰이 없으니 여전히 자기 환경 변수 토큰을 쓴다
+  assert.equal(JSON.parse(await run(A, "status")).token.startsWith(envVar), true);
+  ok("저장한 토큰이 환경 변수보다 먼저 (틀린 환경 변수로도 올리기), 다른 PC는 그대로");
+  cleanup(T);
+}
+
+// 저장소 바꾸기 (대시보드 POST /api/store): pcB 만 같은 이름으로 새 저장소에 다시 설정한다. 새 키, 예전 저장소는 그대로,
+// pcB 의 대화 기록은 모두 새 저장소로 올라간다 (자동 백업). 올리는 중이면 BUSY, 다른 키의 저장소는 연결 코드가 필요하다.
+// github 은 같은 계정의 다른 저장소로, gitlab 은 폴더 저장소로 (종류가 바뀌는 경우) 바꾼다.
+async function storeChange(backend) {
+  forge.repos.clear();
+  const { T, A, B, run, key: oldKey } = await twoPcs(backend, `store-${backend}`);
+  console.log(`\n[${backend}, 저장소 바꾸기]`);
+  const oldRepo = () => forge.repos.get("me/tensei-sessions");
+  const repoSnap = (r) => JSON.stringify([...r.files].map(([k, v]) => [k, crypto.createHash("sha256").update(v).digest("hex")]).sort());
+  // pcB: sc1 은 예전 저장소에 올렸고, sc2 는 이 PC에만 있다
+  const s1 = transcript(B, "sc1", "예전 저장소에 올린 세션");
+  assert.match(await run(B, "upload", "sc1"), /✓ sc1: 저장소에 올렸습니다/);
+  transcript(B, "sc2", "아직 안 올린 세션");
+  const before = repoSnap(oldRepo());
+  const target = backend === "github" ? { backend: "github", repo: "tensei-sessions-2" } : { backend: "folder", store: path.join(T, "new-store") };
+  const configFile = path.join(B.TENSEI_HOME, "config.json");
+
+  const { spawn } = await import("node:child_process");
+  const ui = spawn(process.execPath, [path.join(root, "bin", "tensei.mjs"), "ui", "--no-open", "--port", String(40000 + Math.floor(Math.random() * 20000))], { env: B });
+  let uiOut = "";
+  try {
+    const url = await new Promise((resolve, reject) => {
+      ui.stdout.on("data", (d) => { uiOut += d; const m = uiOut.match(/http:\/\/127\.0\.0\.1:\d+\/\?t=[\w-]+/); if (m) resolve(m[0]); });
+      ui.stderr.on("data", (d) => { uiOut += d; });
+      ui.on("exit", () => reject(new Error("대시보드가 바로 꺼짐: " + uiOut)));
+    });
+    const origin = new URL(url).origin, t = new URL(url).searchParams.get("t");
+    const call = async (method, pth, body, token = t) => {
+      const r = await fetch(origin + pth, { method, headers: { "X-Tensei-Token": token, "Content-Type": "application/json" }, body: body && JSON.stringify(body) });
+      return { status: r.status, body: await r.json() };
+    };
+    const cfgBefore = fs.readFileSync(configFile, "utf8");
+
+    // 실패: 대시보드 토큰, 형식, 올리는 중. 설정·키·예전 저장소는 그대로
+    assert.equal((await call("POST", "/api/store", target, "wrong")).status, 403);
+    for (const [body, code] of [[{}, "BACKEND_INVALID"], [{ backend: "folder" }, "FOLDER_REQUIRED"], [{ backend: "github", repo: 5 }, "BAD_REQUEST"]]) {
+      const r = await call("POST", "/api/store", body);
+      assert.equal(r.status, 400);
+      assert.equal(r.body.code, code, JSON.stringify(r.body));
+      assert.ok(r.body.error);
+    }
+    // 업로드 잠금을 살아 있는 다른 프로세스(이 테스트)가 잡고 있으면 기다리지 않고 BUSY
+    const lockFile = path.join(B.TENSEI_HOME, "locks", "worker.lock");
+    fs.mkdirSync(path.dirname(lockFile), { recursive: true });
+    fs.writeFileSync(lockFile, JSON.stringify({ pid: process.pid, at: Date.now() }));
+    const busy = await call("POST", "/api/store", target);
+    fs.rmSync(lockFile, { force: true });
+    assert.equal(busy.status, 400);
+    assert.equal(busy.body.code, "BUSY");
+    assert.match(busy.body.error, /올리는 중이라 저장소를 바꾸지 않았습니다/);
+    assert.equal(fs.readFileSync(configFile, "utf8"), cfgBefore, "거절했는데 설정이 바뀜");
+    assert.equal(forge.repos.has("me/tensei-sessions-2"), false, "거절했는데 새 저장소를 만듦");
+    ok("실패: 대시보드 토큰·형식·올리는 중(BUSY), 설정과 저장소는 그대로");
+
+    // 바꾸기
+    const r = await call("POST", "/api/store", target);
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.deepEqual(Object.keys(r.body).sort(), ["link", "status"]);
+    const st = r.body.status;
+    assert.equal(st.machine, "pcB", "컴퓨터 이름이 바뀜");
+    assert.equal(st.configured, true);
+    assert.equal(st.encrypted, true);
+    assert.equal(st.backend, target.backend);
+    if (backend === "github") {
+      assert.equal(st.repo, "me/tensei-sessions-2");
+      assert.equal(st.label, "github.com/me/tensei-sessions-2");
+      assert.deepEqual(st.token, { source: "GITHUB_TOKEN", dedicated: false, saved: false, last4: "oken" });
+    } else {
+      assert.equal(st.store, path.resolve(target.store));
+      assert.equal(st.token, null);
+    }
+    assert.deepEqual(Object.keys(st).sort(), Object.keys((await call("GET", "/api/status")).body).sort(), "GET /api/status 와 모양이 다름");
+    assert.deepEqual(r.body.link, (await call("GET", "/api/link")).body, "GET /api/link 와 다름");
+    assert.equal(r.body.link.encrypted, true);
+    const linked = decodeCode(r.body.link.code);
+    assert.notEqual(linked.key, oldKey, "새 저장소에 예전 키를 씀");
+    assert.equal(linked.backend, target.backend);
+    assert.deepEqual([...st.schedule.pending].sort(), ["sc1", "sc2"], "대화 기록을 모두 대기열에 넣지 않음");
+    const aside = fs.readdirSync(B.TENSEI_HOME).filter((f) => f.startsWith("key.unused-"));
+    assert.equal(aside.length, 1);
+    assert.equal(fs.readFileSync(path.join(B.TENSEI_HOME, aside[0]), "utf8").trim(), oldKey, "예전 키를 남기지 않음");
+
+    // 자동 백업이 곧바로 새 저장소에 올린다 (새 저장소는 아직 자동 백업한 적이 없다)
+    await workersIdle(B, 60000, { started: true });
+    const after = await call("GET", "/api/sessions?machine=pcB");
+    assert.equal(after.status, 200, JSON.stringify(after.body));
+    assert.deepEqual(after.body.map((s) => s.sessionId).sort(), ["sc1", "sc2"]);
+    assert.ok(after.body.every((s) => s.pending === false));
+    assert.deepEqual((await call("GET", "/api/machines")).body.map((m) => m.machine ?? m), ["pcB"], "새 저장소에 다른 PC가 보임");
+    assert.equal(repoSnap(oldRepo()), before, "예전 저장소가 바뀜");
+    ok("바꾸기: 같은 이름·새 키(예전 키 남김), 응답은 status·link, 대화 기록이 모두 새 저장소로, 예전 저장소는 그대로");
+
+    // 다른 키를 쓰는 저장소(예전 저장소)로는 연결 코드 없이 바꾸지 않는다
+    const cfgNew = fs.readFileSync(configFile, "utf8");
+    const back = await call("POST", "/api/store", { backend, repo: "tensei-sessions" });
+    assert.equal(back.status, 400);
+    assert.equal(back.body.code, "CONNECT_CODE_REQUIRED", JSON.stringify(back.body));
+    assert.deepEqual(back.body.params, { machines: [] }); // pcA 는 아직 아무것도 올리지 않았다 (pcB 자신은 빼고 센다)
+    assert.equal(fs.readFileSync(configFile, "utf8"), cfgNew);
+    assert.equal(repoSnap(oldRepo()), before, "예전 저장소가 바뀜");
+    ok("다른 키의 저장소: CONNECT_CODE_REQUIRED, 설정은 그대로");
+  } finally {
+    ui.kill();
+  }
+  // 다른 PC(pcA)는 그대로 예전 저장소를 쓴다. 거기 pcB 의 예전 기록(sc1)도 남아 있다.
+  const stA = JSON.parse(await run(A, "status"));
+  assert.match(JSON.stringify(stA), /tensei-sessions(?!-2)/);
+  const lsA = await mcpCall(A, "tensei_list_sessions", { machine: "pcB" });
+  assert.equal(lsA.isError, false, lsA.text);
+  assert.deepEqual(lsA.json.map((s) => s.sessionId), [s1.session_id]);
+  // 바꾼 뒤 pcB 의 CLI 도 새 저장소를 쓴다
+  assert.match(await run(B, "upload", "sc1"), /sc1/);
+  assert.equal(repoSnap(oldRepo()), before, "바꾼 뒤 올리기가 예전 저장소에 감");
+  ok("다른 PC는 예전 저장소 그대로, 바꾼 PC의 CLI 는 새 저장소");
+  cleanup(T);
+}
+
+// PC마다의 백업 설정 (대시보드 GET/POST /api/machine-settings, GET /api/machines 의 interval): pcB 의 대시보드에서 pcA 의 간격을 바꾸면
+// 저장소에 암호화해 적히고(pending), pcA 는 다음 실행(업로드 프로세스, SessionStart 훅, tensei status)에 받아 쓴다.
+// pcA 에서 직접 바꾸면 저장소에도 적히고, 더 새로운 쪽을 따른다. 설정 파일이 깨지거나 없어도 올리기는 그대로, 지운 PC의 설정은 만들지 않는다.
+async function machineSettings(backend) {
+  forge.repos.clear();
+  const { T, A, B, run, raw, key } = await twoPcs(backend, `settings-${backend}`);
+  console.log(`\n[${backend}, PC마다의 백업 설정]`);
+  const commits = () => forge.stats.commits;
+  const hook = (E, kind, input) => sh("tensei.mjs", ["hook", kind], E, JSON.stringify(input));
+  const cfgOf = (E) => JSON.parse(fs.readFileSync(path.join(E.TENSEI_HOME, "config.json"), "utf8"));
+  const settingsA = "machines/pcA/settings.json.enc";
+  const storedA = () => JSON.parse(openSealed(key, raw.files().get(settingsA)).toString("utf8"));
+  const inA = transcript(A, "ms1", "pcA 의 세션");
+  assert.match(await run(A, "upload", "ms1"), /✓ ms1: 저장소에 올렸습니다/);
+  transcript(B, "ms2", "pcB 의 세션");
+  assert.match(await run(B, "upload", "ms2"), /✓ ms2: 저장소에 올렸습니다/);
+
+  const { spawn } = await import("node:child_process");
+  const ui = spawn(process.execPath, [path.join(root, "bin", "tensei.mjs"), "ui", "--no-open", "--port", String(40000 + Math.floor(Math.random() * 20000))], { env: B });
+  let uiOut = "";
+  try {
+    const url = await new Promise((resolve, reject) => {
+      ui.stdout.on("data", (d) => { uiOut += d; const m = uiOut.match(/http:\/\/127\.0\.0\.1:\d+\/\?t=[\w-]+/); if (m) resolve(m[0]); });
+      ui.stderr.on("data", (d) => { uiOut += d; });
+      ui.on("exit", () => reject(new Error("대시보드가 바로 꺼짐: " + uiOut)));
+    });
+    const origin = new URL(url).origin, t = new URL(url).searchParams.get("t");
+    const call = async (method, pth, body, token = t) => {
+      const r = await fetch(origin + pth, { method, headers: { "X-Tensei-Token": token, "Content-Type": "application/json" }, body: body && JSON.stringify(body) });
+      const text = await r.text();
+      assert.ok(!text.includes(key), `응답에 키가 들어감: ${pth}`);
+      return { status: r.status, body: JSON.parse(text) };
+    };
+    const get = async (m) => (await call("GET", `/api/machine-settings?machine=${m}`)).body;
+    const intervals = async () => Object.fromEntries((await call("GET", "/api/machines")).body.map((m) => [m.machine, m.interval]));
+
+    // 아무도 정하지 않았으면: 다른 PC는 모름(null), 이 PC는 이 PC의 설정
+    assert.deepEqual(await intervals(), { pcA: null, pcB: 60 });
+    // 운영체제·홈 폴더: 업로드 커밋에 실어 그 PC의 인덱스(암호문)에 적히고, GET /api/machines·/api/status 에 나온다
+    const devs = Object.fromEntries((await call("GET", "/api/machines")).body.map((m) => [m.machine, [m.platform, m.home]]));
+    assert.deepEqual(devs, { pcA: [process.platform, os.homedir()], pcB: [process.platform, os.homedir()] }, "PC의 운영체제·홈 폴더가 목록에 없음");
+    const idxA = JSON.parse(openSealed(key, raw.files().get("machines/pcA/index.json.enc")).toString("utf8"));
+    assert.deepEqual(idxA.device, { platform: process.platform, home: os.homedir() });
+    assert.ok(!raw.files().get("machines/pcA/index.json.enc").includes(Buffer.from(os.homedir())), "홈 폴더가 평문으로 적힘");
+    const st = (await call("GET", "/api/status")).body;
+    assert.equal(st.platform, process.platform);
+    assert.equal(st.home, os.homedir());
+    const cd = commits();
+    assert.match(await run(A, "upload", "ms1"), /ms1/);
+    assert.equal(commits(), cd, "바뀐 것이 없는데 운영체제·홈 폴더 때문에 커밋함");
+    ok("운영체제·홈 폴더: 업로드 커밋에 실어 암호문 인덱스에, /api/machines·/api/status 에 platform·home, 따로 커밋하지 않음");
+    assert.deepEqual(await get("pcA"), { machine: "pcA", interval: null, pending: false, updatedAt: null });
+    assert.deepEqual(await get("pcB"), { machine: "pcB", interval: 60, pending: false, updatedAt: null });
+    assert.ok(!raw.files().has(settingsA) && !raw.files().has("machines/pcB/settings.json.enc"), "정한 적 없는 설정을 저장소에 적음");
+
+    // 실패: 대시보드 토큰, 이름, 간격, 없는 PC. 커밋하지 않는다
+    const c0 = commits();
+    assert.equal((await call("POST", "/api/machine-settings", { machine: "pcA", interval: 120 }, "wrong")).status, 403);
+    assert.equal((await call("GET", "/api/machine-settings?machine=pcA", undefined, "wrong")).status, 403);
+    const fails = [
+      ["GET", "/api/machine-settings?machine=..%2Fx", undefined, "MACHINE_NAME_INVALID"],
+      ["GET", "/api/machine-settings", undefined, "MACHINE_NAME_INVALID"],
+      ["GET", "/api/machine-settings?machine=pcZ", undefined, "MACHINE_NOT_FOUND"],
+      ["POST", "/api/machine-settings", { interval: 60 }, "MACHINE_NAME_INVALID"],
+      ["POST", "/api/machine-settings", { machine: "__proto__", interval: 60 }, "MACHINE_NAME_INVALID"],
+      ["POST", "/api/machine-settings", { machine: "pcA" }, "INTERVAL_REQUIRED"],
+      ["POST", "/api/machine-settings", { machine: "pcA", interval: null }, "INTERVAL_REQUIRED"],
+      ["POST", "/api/machine-settings", { machine: "pcA", interval: 7 }, "INTERVAL_INVALID"],
+      ["POST", "/api/machine-settings", { machine: "pcA", interval: "1.5" }, "INTERVAL_INVALID"],
+      ["POST", "/api/machine-settings", { machine: "pcB", interval: 2000 }, "INTERVAL_INVALID"],
+      ["POST", "/api/machine-settings", { machine: "pcZ", interval: 60 }, "MACHINE_NOT_FOUND"],
+    ];
+    for (const [method, pth, body, code] of fails) {
+      const r = await call(method, pth, body);
+      assert.equal(r.status, 400, `${code}: ${JSON.stringify(r.body)}`);
+      assert.equal(r.body.code, code, `${method} ${pth} ${JSON.stringify(body)}: ${JSON.stringify(r.body)}`);
+      assert.ok(r.body.error);
+    }
+    assert.deepEqual((await call("POST", "/api/machine-settings", { machine: "pcA", interval: 7 })).body.params, { min: 15, max: 1440 });
+    assert.equal((await call("GET", "/api/machine-settings?machine=pcZ")).body.params.machine, "pcZ");
+    assert.equal(commits(), c0, "거절한 요청이 커밋함");
+    assert.equal(cfgOf(B).interval, undefined, "거절한 요청이 이 PC의 설정을 바꿈");
+    ok("실패: 대시보드 토큰·이름·간격(POST /api/config 와 같은 확인)·없는 PC, 커밋도 설정 변경도 없음");
+
+    // 다른 PC(pcA)의 간격: 저장소에 암호화해 커밋 하나로, pcA 가 받아 쓰기 전까지 pending. 같은 값이면 다시 커밋하지 않는다
+    const set = await call("POST", "/api/machine-settings", { machine: "pcA", interval: 240 });
+    assert.equal(set.status, 200, JSON.stringify(set.body));
+    assert.deepEqual(Object.keys(set.body).sort(), ["interval", "machine", "pending", "updatedAt"]);
+    assert.deepEqual([set.body.machine, set.body.interval, set.body.pending], ["pcA", 240, true]);
+    assert.equal(commits() - c0, 1, "설정 하나가 커밋 하나가 아님");
+    assert.ok(!raw.files().has("machines/pcA/settings.json"), "평문 설정이 있음");
+    assert.deepEqual(storedA(), { v: 1, interval: 240, updatedAt: set.body.updatedAt, applied: null });
+    assert.deepEqual((await call("POST", "/api/machine-settings", { machine: "pcA", interval: "240" })).body, set.body);
+    assert.equal(commits() - c0, 1, "같은 값인데 다시 커밋함");
+    assert.deepEqual(await get("pcA"), set.body);
+    assert.deepEqual(await intervals(), { pcA: 240, pcB: 60 });
+    assert.equal(cfgOf(A).interval ?? 60, 60, "pcA 가 실행하기 전에 바뀜");
+    ok("다른 PC의 간격: 암호화해 커밋 하나로 저장소에, 그 PC가 받아 쓰기 전까지 pending (같은 값은 다시 커밋하지 않음)");
+
+    // pcA 가 받아 쓴다: 업로드 프로세스 (훅이 띄운 자동 백업)
+    say(inA, "다음 턴");
+    assert.match(uploadNotice(await hook(A, "stop", inA)), /^✓ tensei: 지금까지의 대화를 저장소에 올렸습니다/);
+    await workersIdle(A);
+    assert.equal(cfgOf(A).interval, 240, "업로드 프로세스가 받아 쓰지 않음");
+    assert.equal(cfgOf(A).intervalAt, set.body.updatedAt);
+    assert.deepEqual(await get("pcA"), { ...set.body, pending: false });
+    assert.equal(storedA().applied, set.body.updatedAt);
+    assert.match(fs.readFileSync(path.join(A.TENSEI_HOME, "logs", "upload.log"), "utf8"), /저장소에 적힌 이 PC의 백업 설정을 받아 씀: 자동 백업 1시간마다 → 4시간마다/);
+    // SessionStart 훅 (자동 백업 끄기도)
+    const off = await call("POST", "/api/machine-settings", { machine: "pcA", interval: 0 });
+    assert.deepEqual([off.body.interval, off.body.pending], [0, true]);
+    assert.equal(await hook(A, "session-start", inA), "", "SessionStart 훅이 무언가 알림");
+    assert.equal(cfgOf(A).interval, 0, "SessionStart 훅이 받아 쓰지 않음");
+    assert.equal((await get("pcA")).pending, false);
+    // tensei status
+    await call("POST", "/api/machine-settings", { machine: "pcA", interval: 30 });
+    assert.equal(JSON.parse(await run(A, "status")).interval, 30, "tensei status 가 받아 쓰지 않음");
+    assert.equal((await get("pcA")).pending, false);
+    ok("그 PC는 다음 실행에 받아 씀: 업로드 프로세스, SessionStart 훅(끄기 0 도), tensei status → pending 아님");
+
+    // pcA 에서 직접 바꾸면 저장소에도 적는다. 받아 쓰기 전의 요청이 있어도 방금 직접 바꾼 값을 따른다
+    assert.match(await run(A, "config", "--interval", "120"), /^✓ 자동 백업: 2시간마다 한 번/);
+    assert.deepEqual(await get("pcA"), { machine: "pcA", interval: 120, pending: false, updatedAt: cfgOf(A).intervalAt });
+    assert.equal((await call("POST", "/api/machine-settings", { machine: "pcA", interval: 45 })).body.pending, true);
+    assert.match(await run(A, "config", "--interval", "90"), /^✓ 자동 백업: 90분마다 한 번/);
+    assert.deepEqual([(await get("pcA")).interval, (await get("pcA")).pending], [90, false]);
+    assert.equal(JSON.parse(await run(A, "status")).interval, 90, "직접 바꾼 값을 그 전의 요청이 덮어씀");
+    assert.match(await run(A, "config"), /자동 백업: 90분마다 한 번/);
+    ok("그 PC에서 직접 바꾸면(tensei config --interval) 저장소에도 적고, 그 전의 요청보다 방금 바꾼 값을 따름");
+
+    // 이 PC(pcB): POST /api/config 와 같다 (이 PC의 설정 + 저장소). 다른 PC(pcA)에서도 보인다
+    const mine = await call("POST", "/api/machine-settings", { machine: "pcB", interval: "180" });
+    assert.equal(mine.status, 200, JSON.stringify(mine.body));
+    assert.deepEqual(mine.body, { machine: "pcB", interval: 180, pending: false, updatedAt: cfgOf(B).intervalAt });
+    assert.equal((await call("GET", "/api/config")).body.interval, 180);
+    assert.equal((await call("GET", "/api/status")).body.schedule.interval, 180);
+    assert.deepEqual(await get("pcB"), mine.body);
+    assert.equal(JSON.parse(await run(A, "machines")).find((m) => m.machine === "pcB").interval, 180);
+    assert.equal((await call("POST", "/api/config", { interval: 60 })).body.interval, 60);
+    assert.equal(JSON.parse(await run(A, "machines")).find((m) => m.machine === "pcB").interval, 60, "POST /api/config 가 저장소에 적지 않음");
+    ok("이 PC: POST /api/config 와 같은 효과 + 저장소에 적음 (다른 PC의 목록에도 보임)");
+
+    // 깨진 설정 파일·없는 설정 파일: 올리기는 그대로, 목록에는 모름(null), 그 PC가 다음 실행에 자기 설정을 다시 적는다
+    raw.write(settingsA, Buffer.from("TNS1 깨진 설정"));
+    assert.deepEqual(await intervals(), { pcA: null, pcB: 60 });
+    assert.deepEqual(await get("pcA"), { machine: "pcA", interval: null, pending: false, updatedAt: null });
+    say(inA, "깨진 설정 뒤의 턴");
+    assert.match(await run(A, "upload", "ms1"), /✓ ms1: 저장소에 올렸습니다/);
+    assert.equal(cfgOf(A).interval, 90, "깨진 설정을 받아 씀");
+    assert.equal((await get("pcA")).interval, 90, "그 PC가 자기 설정을 다시 적지 않음");
+    raw.remove(settingsA);
+    say(inA, "설정 없는 턴");
+    assert.match(await run(A, "upload", "ms1"), /✓ ms1: 저장소에 올렸습니다/);
+    assert.equal(await hook(A, "session-start", inA), "");
+    assert.equal(cfgOf(A).interval, 90);
+    ok("깨지거나 없는 설정 파일: 올리기·훅은 그대로, 목록에는 모름(null), 그 PC가 자기 설정을 다시 적음");
+
+    // 지운 PC: 설정을 적지 않고 (목록에 되살아나지 않게), 그 PC도 자기 설정을 다시 만들지 않는다
+    const del = await call("POST", "/api/delete-machine", { machine: "pcA", confirm: "pcA" });
+    assert.equal(del.status, 200, JSON.stringify(del.body));
+    const c1 = commits();
+    assert.equal((await call("POST", "/api/machine-settings", { machine: "pcA", interval: 60 })).body.code, "MACHINE_NOT_FOUND");
+    assert.equal((await call("GET", "/api/machine-settings?machine=pcA")).body.code, "MACHINE_NOT_FOUND");
+    assert.match(await run(A, "config", "--interval", "15"), /^✓ 자동 백업: 15분마다 한 번/);
+    await run(A, "status");
+    assert.equal(await hook(A, "session-start", inA), "");
+    assert.equal(commits(), c1, "지운 PC의 설정을 커밋함");
+    assert.ok(![...raw.files().keys()].some((k) => k.startsWith("machines/pcA/")), "지운 PC의 기록이 다시 생김");
+    assert.deepEqual(Object.keys(await intervals()), ["pcB"]);
+    ok("지운 PC: 설정을 적지 않음 (MACHINE_NOT_FOUND), 그 PC가 직접 바꿔도 저장소에 되살아나지 않음");
+  } finally {
+    ui.kill();
+  }
+  assert.ok(!uiOut.includes(key), "대시보드 출력에 키가 찍힘");
+  cleanup(T);
+}
+
+// PC 이름 바꾸기 (POST /api/rename-machine): 실패 경로, 다른 PC·이 PC, 커밋 하나, 조각은 다시 올리지 않고 옮김, 바통·삭제 기록·이름 기록(암호문),
+// 그 PC는 다음 실행 때 새 이름으로 (예전 이름으로는 올리지 않음), 올리는 중에 이름을 바꿔도 새 이름 아래 온전히, 예전 이름으로 다시 연결.
+async function machineRename(backend) {
+  forge.repos.clear();
+  const { T, A, B, run, raw, key } = await twoPcs(backend, "rename-" + backend);
+  console.log("\n[" + backend + ", PC 이름 바꾸기]");
+  const commits = () => forge.stats.commits;
+  const under = (p) => [...raw.files().keys()].filter((k) => k.startsWith(p));
+  const cfgOf = (E) => JSON.parse(fs.readFileSync(path.join(E.TENSEI_HOME, "config.json"), "utf8"));
+  const sealed = (k) => JSON.parse(openSealed(key, raw.files().get(k)).toString("utf8"));
+  const waitFor = async (fn, what, ms = 30000) => {
+    for (const until = Date.now() + ms; !fn(); await new Promise((r) => setTimeout(r, 50))) if (Date.now() > until) throw new Error(what + " 기다리다 시간 초과");
+  };
+
+  // pcA: r1 (조각 여럿), r2 (pcB 가 이어받음), r3 (pcB 가 지움). pcB: b1
+  const r1 = transcript(A, "r1", "pcA 의 큰 세션");
+  say(r1, crypto.randomBytes(500 * 1024).toString("base64"));
+  assert.match(await run(A, "upload", "r1"), /✓ r1: 저장소에 올렸습니다/);
+  transcript(A, "r2", "pcA 의 세션 둘");
+  assert.match(await run(A, "upload", "r2"), /✓ r2: 저장소에 올렸습니다/);
+  transcript(A, "r3", "지울 세션");
+  assert.match(await run(A, "upload", "r3"), /✓ r3: 저장소에 올렸습니다/);
+  await run(B, "delete", "session", "r3", "--machine", "pcA", "--yes");
+  await run(B, "pull", "pcA", "r2");
+  const b1 = transcript(B, "b1", "pcB 의 세션");
+  assert.match(await run(B, "upload", "b1"), /✓ b1: 저장소에 올렸습니다/);
+
+  const { spawn } = await import("node:child_process");
+  const ui = spawn(process.execPath, [path.join(root, "bin", "tensei.mjs"), "ui", "--no-open", "--port", String(40000 + Math.floor(Math.random() * 20000))], { env: B });
+  let uiOut = "";
+  try {
+    const url = await new Promise((resolve, reject) => {
+      ui.stdout.on("data", (d) => { uiOut += d; const m = uiOut.match(/http:\/\/127\.0\.0\.1:\d+\/\?t=[\w-]+/); if (m) resolve(m[0]); });
+      ui.stderr.on("data", (d) => { uiOut += d; });
+      ui.on("exit", () => reject(new Error("대시보드가 바로 꺼짐: " + uiOut)));
+    });
+    const origin = new URL(url).origin, t = new URL(url).searchParams.get("t");
+    const call = async (method, pth, body, token = t) => {
+      const r = await fetch(origin + pth, { method, headers: { "X-Tensei-Token": token, "Content-Type": "application/json" }, body: body && JSON.stringify(body) });
+      const text = await r.text();
+      assert.ok(!text.includes(key), "응답에 키가 들어감: " + pth);
+      return { status: r.status, body: JSON.parse(text) };
+    };
+    const rename = (machine, to) => call("POST", "/api/rename-machine", { machine, to });
+    assert.equal((await call("POST", "/api/machine-settings", { machine: "pcA", interval: 240 })).status, 200);
+    const pcAFiles = new Map([...raw.files()].filter(([k]) => k.startsWith("machines/pcA/")));
+    assert.ok([...pcAFiles.keys()].filter((k) => k.includes("/sessions/r1/")).length >= 3, "조각이 여럿인 세션이 아님");
+
+    // 실패: 대시보드 토큰, 이름 규칙, 없는 PC, 이미 있는 이름(대소문자만 달라도). 커밋도 저장소 변경도 없다
+    const c0 = commits();
+    const snap0 = raw.snapshot();
+    assert.equal((await call("POST", "/api/rename-machine", { machine: "pcA", to: "pcC" }, "wrong")).status, 403);
+    const fails = [
+      [{}, "MACHINE_NAME_INVALID"],
+      [{ machine: "pcA" }, "MACHINE_NAME_INVALID"],
+      [{ machine: "pcA", to: 5 }, "MACHINE_NAME_INVALID"],
+      [{ machine: "pcA", to: "" }, "MACHINE_NAME_INVALID"],
+      [{ machine: "pcA", to: "../x" }, "MACHINE_NAME_INVALID"],
+      [{ machine: "pcA", to: "a b" }, "MACHINE_NAME_INVALID"],
+      [{ machine: "pcA", to: "x".repeat(129) }, "MACHINE_NAME_INVALID"],
+      [{ machine: "__proto__", to: "pcC" }, "MACHINE_NAME_INVALID"],
+      [{ machine: "pcZ", to: "pcC" }, "MACHINE_NOT_FOUND"],
+      [{ machine: "pcA", to: "pcB" }, "MACHINE_EXISTS"],
+      [{ machine: "pcA", to: "PCB" }, "MACHINE_EXISTS"],
+      [{ machine: "pcB", to: "pca" }, "MACHINE_EXISTS"],
+    ];
+    for (const [body, code] of fails) {
+      const r = await call("POST", "/api/rename-machine", body);
+      assert.equal(r.status, 400, code + ": " + JSON.stringify(r.body));
+      assert.equal(r.body.code, code, JSON.stringify(body) + ": " + JSON.stringify(r.body));
+      assert.ok(r.body.error);
+    }
+    assert.deepEqual((await rename("pcA", "PCB")).body.params, { machine: "PCB", reason: "exists" });
+    assert.deepEqual([...(await rename("pcZ", "pcC")).body.params.machines].sort(), ["pcA", "pcB"]);
+    assert.equal(commits(), c0, "거절한 요청이 커밋함");
+    assert.equal(raw.snapshot(), snap0, "거절한 요청이 저장소를 바꿈");
+    ok("실패: 대시보드 토큰·이름 규칙·없는 PC(MACHINE_NOT_FOUND)·이미 있는 이름(대소문자만 달라도 MACHINE_EXISTS), 커밋 없음");
+
+    // 다른 PC(pcA → pcC): 커밋 하나, 조각·설정은 내용 그대로 옮김 (다시 올리지 않음), 인덱스·바통·삭제 기록 고침, 이름 기록은 암호문
+    const blobs0 = forge.stats.blobSizes.length, moves0 = forge.stats.moves, bytes0 = forge.stats.bytesWritten;
+    const ren = await rename("pcA", "pcC");
+    assert.equal(ren.status, 200, JSON.stringify(ren.body));
+    assert.deepEqual(ren.body, { machine: "pcC", thisMachine: false });
+    assert.equal(commits() - c0, 1, "이름 바꾸기가 커밋 하나가 아님");
+    assert.deepEqual(under("machines/pcA/"), [], "예전 이름 아래에 남음");
+    for (const [k, v] of pcAFiles) {
+      const nk = k.replace("machines/pcA/", "machines/pcC/");
+      assert.ok(raw.files().has(nk), nk + " 가 옮겨지지 않음");
+      if (!k.endsWith("/index.json.enc")) assert.ok(raw.files().get(nk).equals(v), nk + " 내용이 바뀜");
+    }
+    if (backend === "github") assert.ok(forge.stats.blobSizes.slice(blobs0).every((n) => n < 64 * 1024), "조각을 다시 올림");
+    if (backend === "gitlab") {
+      assert.equal(forge.stats.moves - moves0, pcAFiles.size - 1, "옮기기(move)로 보내지 않음");
+      assert.ok(forge.stats.bytesWritten - bytes0 < 64 * 1024, "조각을 다시 올림");
+    }
+    const idxC = sealed("machines/pcC/index.json.enc");
+    assert.deepEqual(Object.keys(idxC.sessions).sort(), ["r1", "r2"]);
+    assert.ok(Object.values(idxC.sessions).every((x) => x.machine === "pcC"), "인덱스의 PC 이름이 그대로");
+    assert.deepEqual([sealed("batons/r2.json.enc").holder, sealed("batons/r2.json.enc").from], ["pcB", "pcC"]);
+    assert.equal(sealed("batons/r1.json.enc").holder, "pcC");
+    assertStub(raw.files().get("batons/r1.json"));
+    assert.ok(sealed("deleted.json.enc").sessions.pcC.r3 && !sealed("deleted.json.enc").sessions.pcA, "삭제 기록이 새 이름으로 옮겨지지 않음");
+    assert.equal(sealed("renamed.json.enc").machines.pcA.to, "pcC");
+    assert.ok(!raw.files().has("renamed.json"), "평문 이름 기록이 있음");
+    assert.ok(forge.stats.messages.every((m) => !/pc[A-Z]/.test(m)), "커밋 메시지에 컴퓨터 이름이 들어감");
+    const ms = (await call("GET", "/api/machines")).body;
+    assert.deepEqual(ms.map((m) => m.machine).sort(), ["pcB", "pcC"]);
+    assert.equal(ms.find((m) => m.machine === "pcC").interval, 240, "백업 설정이 옮겨지지 않음");
+    assert.deepEqual((await call("GET", "/api/sessions?machine=pcC")).body.map((x) => x.sessionId).sort(), ["r1", "r2"]);
+    assert.equal(cfgOf(A).machine, "pcA", "그 PC가 실행하기 전에 바뀜");
+    ok("다른 PC 이름 바꾸기: 커밋 하나, 조각·설정은 다시 올리지 않고 옮김, 인덱스·바통(holder, from)·삭제 기록 고침, 이름 기록은 암호문");
+
+    // 그 PC(pcA)의 다음 실행: 새 이름을 받아 써서 그 아래로 (바뀐 조각만), 예전 이름으로는 올리지 않음, 옮긴 백업 설정도 받아 씀
+    const blobs1 = forge.stats.blobSizes.length;
+    say(r1, "이름이 바뀐 뒤의 턴");
+    assert.match(uploadNotice(await sh("tensei.mjs", ["hook", "stop"], later(A), JSON.stringify(r1))), /^✓ tensei: 지금까지의 대화를 저장소에 올렸습니다/);
+    await workersIdle(A);
+    assert.equal(cfgOf(A).machine, "pcC", "그 PC가 새 이름을 받아 쓰지 않음");
+    assert.equal(cfgOf(A).interval, 240, "옮긴 백업 설정을 받아 쓰지 않음");
+    assert.deepEqual(under("machines/pcA/"), [], "예전 이름으로 올림");
+    if (backend === "github") assert.ok(forge.stats.blobSizes.length - blobs1 <= 4, "바뀐 조각만 올리지 않음");
+    assert.match(fs.readFileSync(path.join(A.TENSEI_HOME, "logs", "upload.log"), "utf8"), /저장소에서 이 PC의 이름이 바뀜: pcA → pcC/);
+    assert.equal(JSON.parse(await run(A, "status")).machine, "pcC");
+    assert.match(await run(B, "list", "pcC"), /r1  \[pcC\]/);
+    assert.equal(sealed("machines/pcC/index.json.enc").sessions.r1.bytes, fs.statSync(r1.transcript_path).size);
+    ok("그 PC는 다음 실행 때 새 이름을 받아 씀: 새 이름 아래로 바뀐 조각만, 예전 이름으로는 올리지 않음, 훅 알림도 그대로");
+
+    // 이 PC(pcB → pcD): 설정이 바로 바뀌고, 이 PC가 가진 바통도. 다음 백업은 새 이름 아래로 바뀐 조각만
+    const mine = await rename("pcB", "pcD");
+    assert.equal(mine.status, 200, JSON.stringify(mine.body));
+    assert.deepEqual(mine.body, { machine: "pcD", thisMachine: true });
+    assert.equal(cfgOf(B).machine, "pcD");
+    assert.equal((await call("GET", "/api/status")).body.machine, "pcD");
+    assert.equal(sealed("batons/r2.json.enc").holder, "pcD");
+    assert.equal(sealed("batons/b1.json.enc").holder, "pcD");
+    assert.deepEqual((await call("GET", "/api/machines")).body.map((m) => [m.machine, m.isThisMachine]).sort(), [["pcC", false], ["pcD", true]]);
+    say(b1, "이름을 바꾼 뒤");
+    assert.match(await run(B, "upload", "b1"), /✓ b1: 저장소에 올렸습니다/);
+    assert.deepEqual(under("machines/pcB/"), []);
+    assert.ok(under("machines/pcD/sessions/b1/").length);
+    // 다른 PC의 예전 이름(pcA)은 붙일 수 없다. 같은 PC를 되돌리는 것은 된다
+    const taken = await rename("pcD", "pcA");
+    assert.deepEqual([taken.body.code, taken.body.params?.reason], ["MACHINE_EXISTS", "renamed"]);
+    assert.equal((await rename("pcD", "pcB")).status, 200);
+    assert.equal(cfgOf(B).machine, "pcB");
+    assert.equal((await rename("pcB", "pcD")).status, 200);
+    assert.deepEqual(Object.fromEntries(Object.entries(sealed("renamed.json.enc").machines).map(([k, v]) => [k, v.to])), { pcA: "pcC", pcB: "pcD" });
+    ok("이 PC 이름 바꾸기: 설정·바통 바로 바뀜, 다음 백업은 새 이름으로. 다른 PC의 예전 이름은 MACHINE_EXISTS(renamed), 되돌리기는 됨");
+
+    // 올리는 중에 다른 PC가 이름을 바꾸면: 그 PC는 커밋 직전에 알아보고 새 이름 아래로 다시 올린다 (예전 이름 아래 닿은 조각도 치움)
+    const E = backend === "gitlab" ? { ...A, TENSEI_BATCH_BYTES: "1" } : A;
+    const uploads = path.join(A.TENSEI_HOME, "uploads");
+    const running = () => fs.existsSync(uploads) && fs.readdirSync(uploads).some((f) => f.endsWith(".json") && JSON.parse(fs.readFileSync(path.join(uploads, f), "utf8")).running?.pid);
+    const workerLock = path.join(A.TENSEI_HOME, "locks", "worker.lock");
+    // 옮긴 백업 설정(4시간)을 받아 썼으므로, 시계를 2시간씩 돌리는 훅이 자동 백업을 띄우게 1시간으로 되돌린다
+    assert.match(await run(A, "config", "--interval", "60"), /^✓ 자동 백업: 1시간마다 한 번/);
+    const big = transcript(A, "big", "올리는 중에 이름 바꾸기");
+    say(big, crypto.randomBytes(300 * 1024).toString("base64"));
+    assert.match(await run(E, "upload", "big"), /✓ big: 저장소에 올렸습니다/);
+    say(big, crypto.randomBytes((backend === "github" ? 4000 : 1500) * 1024).toString("base64"));
+    forge.limits.delayMs = 700;
+    forge.limits.delayMatch = /git\/blobs$|repository\/commits$/;
+    try {
+      await sh("tensei.mjs", ["hook", "stop"], { ...later(E), TENSEI_HOOK_WAIT_MS: "200" }, JSON.stringify(big));
+      await waitFor(running, "업로드 시작");
+      const rr = await rename("pcC", "pcE");
+      assert.equal(rr.status, 200, JSON.stringify(rr.body));
+      assert.ok(fs.existsSync(workerLock), "업로드가 이름 바꾸기보다 먼저 끝남 (올리는 중에 바꾸는 경우를 확인하지 못함)");
+      await workersIdle(A, 120000, { started: true });
+    } finally {
+      forge.limits.delayMs = 0;
+      forge.limits.delayMatch = null;
+    }
+    assert.deepEqual(under("machines/pcC/"), [], "예전 이름 아래에 올리던 조각이 남음");
+    assert.equal(cfgOf(A).machine, "pcE");
+    assert.equal(sealed("machines/pcE/index.json.enc").sessions.big.bytes, fs.statSync(big.transcript_path).size, "새 이름 아래 세션이 마지막까지 올라가지 않음");
+    const pulled = JSON.parse(await run(B, "pull", "pcE", "big"));
+    assert.ok(fs.readFileSync(pulled.transcript).equals(fs.readFileSync(big.transcript_path)), "새 이름 아래 세션을 이어받은 내용이 다름");
+    assert.deepEqual(Object.fromEntries(Object.entries(sealed("renamed.json.enc").machines).map(([k, v]) => [k, v.to])), { pcA: "pcE", pcB: "pcD", pcC: "pcE" });
+    assert.deepEqual(JSON.parse(await run(A, "machines")).map((m) => m.machine).sort(), ["pcD", "pcE"]);
+    ok("올리는 중에 이름을 바꾸면: 그 PC가 알아보고 새 이름 아래로 끝까지 (예전 이름 아래 조각 없음, 이어받은 내용 같음)");
+
+    // 예전 이름으로 직접 다시 연결하면(새 PC) 그 이름의 기록을 빼고 그 이름으로 쓴다. 이름을 바꾼 PC(pcE)는 그대로
+    const F = makeEnv(T, "F");
+    await sh("tensei.mjs", ["join", "--machine", "pcA"], { ...F, TENSEI_CONNECT: codeLine(await run(A, "link")) });
+    assert.ok(!("pcA" in sealed("renamed.json.enc").machines), "다시 연결한 이름의 기록이 남음");
+    transcript(F, "f1", "새 PC 의 세션");
+    assert.match(await run(F, "upload", "f1"), /✓ f1: 저장소에 올렸습니다/);
+    assert.equal(cfgOf(F).machine, "pcA");
+    assert.ok(under("machines/pcA/sessions/f1/").length);
+    say(r1, "다시 연결 뒤");
+    assert.match(await run(A, "upload", "r1"), /✓ r1: 저장소에 올렸습니다/);
+    assert.equal(cfgOf(A).machine, "pcE");
+    assert.deepEqual(under("machines/pcA/sessions/r1"), []);
+    assert.equal(sealed("machines/pcE/index.json.enc").sessions.r1.bytes, fs.statSync(r1.transcript_path).size);
+    ok("예전 이름으로 직접 다시 연결하면 그 이름의 기록을 빼고 그 이름으로 씀 (이름을 바꾼 PC는 그대로)");
+  } finally {
+    ui.kill();
+  }
+  assert.ok(!uiOut.includes(key), "대시보드 출력에 키가 찍힘");
+  cleanup(T);
+}
+
 try {
   await language();
   for (const b of ["folder", "github", "gitlab"]) {
@@ -1623,6 +2239,10 @@ try {
   for (const b of ["github", "gitlab"]) await titles(b);
   for (const b of ["folder", "github", "gitlab"]) await deletion(b);
   for (const b of ["github", "gitlab"]) await deleteWhileUploading(b);
+  for (const b of ["github", "gitlab"]) await tokenChange(b);
+  for (const b of ["github", "gitlab"]) await storeChange(b);
+  for (const b of ["github", "gitlab"]) await machineSettings(b);
+  for (const b of ["github", "gitlab"]) await machineRename(b);
   console.log("\n모두 통과");
 } finally {
   await forge.close();

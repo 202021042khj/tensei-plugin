@@ -17,11 +17,11 @@ If the user typed `/tensei:list` with a computer name, it is here: "$ARGUMENTS".
 1. If the user's machine name might not match exactly, call `tensei_machines` first and map their words to a listed name (say which one you picked).
 2. Call `tensei_list_sessions` with that machine.
 3. Show a numbered list, newest first: time, project folder (last part of `cwd`), title, message count, and the baton holder when it is not that machine. Keep IDs out of the main text; the user picks by number.
-4. If many sessions show `(제목 없음)` or a long first prompt as the title (`titleSource` `first-message` or `none`), add one short line after the list: sessions can be named with `/rename <title>` in Claude Code (picked up at the next backup) or `/tensei:upload <title>` (uploads now), or renamed in the dashboard (`/tensei`) on the computer that uploaded them.
+4. If many sessions have no title (`(no title)` / `(제목 없음)`) or a long first prompt as the title (`titleSource` `first-message` or `none`), add one short line after the list: sessions can be named with `/rename <title>` in Claude Code (picked up at the next backup) or `/tensei:upload <title>` (uploads now), or renamed in the dashboard (`/tensei`) on the computer that uploaded them.
 
 ## Titles
 
-A session title comes from, in order: a title set with tensei (`/tensei:upload <title>`, `tensei upload <session> --title`, the dashboard; `titleSource` `tensei`, kept by later backups), Claude Code `/rename` (`rename`), a title or summary Claude Code generated (`ai`, `summary`), the first prompt (`first-message`), else `(제목 없음)` (`none`). Sessions uploaded by older versions have no `titleSource`. If the user asks to rename a session, tell them these options; do not edit the store yourself.
+A session title comes from, in order: a title set with tensei (`/tensei:upload <title>`, `tensei upload <session> --title`, the dashboard; `titleSource` `tensei`, kept by later backups), Claude Code `/rename` (`rename`), a title or summary Claude Code generated (`ai`, `summary`), the first prompt (`first-message`), else no title (`none`; shown as `(no title)` or `(제목 없음)` in the user's message language). Sessions uploaded by older versions have no `titleSource`. If the user asks to rename a session, tell them these options; do not edit the store yourself.
 
 ## Resuming
 
