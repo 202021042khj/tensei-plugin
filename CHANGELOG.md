@@ -1,11 +1,5 @@
 # Changelog
 
-<!--
-버전을 올릴 때: .claude-plugin/plugin.json 과 package.json 의 version 을 같이 올리고, 맨 위에 "## <버전> - YYYY-MM-DD" 칸을 추가한다.
-Claude Code 는 plugin.json 의 version 이 바뀌어야 설치된 플러그인을 새로 받는다.
-tensei 사이트의 Download 페이지가 이 파일의 "- " 줄을 패치 노트로 보여 준다 (영어로 적는다).
--->
-
 ## 0.2.0 - 2026-12-09
 
 - The dashboard can change the GitHub/GitLab token. The new token is checked first (who it belongs to, and that it can write to the sessions repository) and saved in `~/.tensei/tokens.json`, readable only by you like the key file; it is then used before environment variables and `gh`/`glab` logins. The dashboard and `tensei status` show only where the token comes from and its last 4 characters
