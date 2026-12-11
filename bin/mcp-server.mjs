@@ -93,7 +93,8 @@ async function call(name, args) {
     case "tensei_machines":
       return { thisMachine: cfg.machine, store: cfg.backend ? core.openStore(cfg).label : null, machines: await core.listMachines(cfg) };
     case "tensei_list_sessions":
-      return core.listSessions(cfg, args.machine, { limit: args.limit ?? 20 });
+      // 제목이 없는 세션은 지금 언어의 "(no title)" / "(제목 없음)" 으로 (titleSource 는 "none" 그대로)
+      return (await core.listSessions(cfg, args.machine, { limit: args.limit ?? 20 })).map((s) => ({ ...s, title: core.shownTitle(s) }));
     case "tensei_restore_session":
       return core.restore(cfg, args);
     case "tensei_take_baton":

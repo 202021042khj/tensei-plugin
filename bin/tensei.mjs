@@ -1,10 +1,11 @@
 #!/usr/bin/env node
 // tensei CLI — 사람이 직접 쓰는 명령과, 플러그인 훅이 부르는 명령을 함께 둔다.
 //
-//   tensei init --machine <이름> --backend github|gitlab|folder [--repo owner/name] [--host gitlab.example.com] [--store <폴더>] [--no-encrypt]
+//   tensei init --machine <이름> --backend github|gitlab|folder [--repo owner/name] [--host gitlab.example.com] [--store <폴더>] [--no-encrypt]  [--force]
 //   tensei link                       다른 PC를 연결할 연결 코드(비밀 값)와 그 PC에서 실행할 명령 보여 주기
-//   tensei join --machine <이름> [--store <폴더>]   연결 코드로 다른 PC가 쓰는 저장소에 연결
-//                                     (코드는 숨김 입력, stdin, 또는 TENSEI_CONNECT 환경 변수로 받는다. 명령 인자로는 받지 않는다)
+//   tensei join --machine <이름> [--store <폴더>] [--host <GitLab 호스트>]   연결 코드로 다른 PC가 쓰는 저장소에 연결
+//                                     (코드는 숨김 입력, stdin, 또는 TENSEI_CONNECT 환경 변수로 받는다. 명령 인자로는 받지 않는다.
+//                                      --host: 연결 코드가 gitlab.com 이 아닌 GitLab 서버를 가리킬 때, 터미널이 아니면 같은 서버를 적어 확인한다)
 //   tensei rekey [--yes]              암호화 키 교체 (모든 PC의 기록을 새 키로 다시 암호화)
 //   tensei status
 //   tensei machines
@@ -93,8 +94,10 @@ async function hook(kind) {
       await hookSessionEnd(cfg, args);
     } else if (kind === "session-start") {
       // 꺼지기 전에 다 못 올린 업로드가 있거나 자동 백업 간격이 찼으면 올린다.
-      const { resumePending } = await import("../lib/uploader.mjs");
-      await resumePending(cfg);
+      // 그 전에, 다른 PC가 대시보드에서 이 PC의 자동 백업 간격을 바꿔 두었으면 받아 쓴다. 실패해도·오래 걸려도(3초) 그냥 넘어간다.
+      const { resumePending, syncSettings } = await import("../lib/uploader.mjs");
+      await syncSettings(cfg, { timeoutMs: 3000 });
+      await resumePending(core.loadConfig());
       if (!args.sessionId) return;
       const b = await core.getBaton(cfg, args.sessionId);
       if (b && b.holder !== cfg.machine) {
@@ -122,7 +125,8 @@ function codeComplete(s) {
 // 연결 코드처럼 화면·셸 기록에 남기면 안 되는 값을 입력받는다. 터미널이면 입력한 글자를 화면에 보이지 않는다.
 // 터미널 폭보다 긴 코드는 복사할 때 줄이 나뉘어 들어올 수 있다. 코드가 다 들어올 때까지 다음 줄을 이어 받고,
 // 빈 줄(Enter 한 번 더)이 오면 거기서 끝낸다.
-function promptSecret(question) {
+// single: Enter 한 번으로 끝낸다 (토큰처럼 한 줄로 붙여 넣는 값).
+function promptSecret(question, { single = false } = {}) {
   return new Promise((resolve, reject) => {
     const input = process.stdin;
     process.stderr.write(question);
@@ -172,7 +176,7 @@ function promptSecret(question) {
         prev = ch;
         if (ch === "\n" && p === "\r") continue; // \r\n 은 줄바꿈 하나
         if (ch === "\r" || ch === "\n") {
-          if (!stripControl(s).trim() || blank || codeComplete(stripControl(s))) return done();
+          if (single || !stripControl(s).trim() || blank || codeComplete(stripControl(s))) return done();
           blank = true;
           if (!hinted) {
             hinted = true;
@@ -222,7 +226,50 @@ async function init() {
   const noEncrypt = rest.includes("--no-encrypt");
   if (noEncrypt) warn(t("cli.init.noEncrypt"));
   // --key 가 있으면 다른 PC가 쓰는 저장소에 연결하는 것이다: 저장소를 새로 만들지 않는다.
-  reportSetup(await core.setup({ machine: flag("machine"), backend, repo: flag("repo"), host: flag("host"), store: flag("store"), key, join: !!key, encrypt: !noEncrypt }));
+  const opts = { machine: flag("machine"), backend, repo: flag("repo"), host: flag("host"), store: flag("store"), key, join: !!key, encrypt: !noEncrypt, allowNonEmpty: rest.includes("--force") };
+  const run = async () => {
+    try {
+      return await core.setup(opts);
+    } catch (e) {
+      // tensei 와 상관없는 파일이 있는 폴더: 터미널이면 물어보고, 아니면 --force 를 적으라는 오류 그대로.
+      if (e.code !== "FOLDER_NOT_EMPTY" || !process.stdin.isTTY) throw e;
+      warn(`tensei: ${describe(e)}`);
+      if (!(await confirm(t("cli.init.notEmptyConfirm", { path: e.params.path })))) throw new Error(t("cli.cancelled"));
+      return core.setup({ ...opts, allowNonEmpty: true });
+    }
+  };
+  reportSetup(await withTokenPrompt(run, { backend, host: flag("host") }));
+}
+
+// 토큰이 없어서 설정이 멈추면 (터미널에서 직접 실행한 init·join 만) 그 자리에서 토큰을 숨김 입력으로 받아,
+// 대시보드의 '토큰 바꾸기'와 같은 확인(changeToken)을 거쳐 ~/.tensei/tokens.json 에 저장하고 같은 명령을 이어 간다.
+// 빈 입력이면 원래 오류(설치·로그인 안내)로 끝낸다. 훅·MCP·CI 처럼 터미널이 아니면 묻지 않고 오류 그대로.
+// cfg: 확인할 저장소 { backend, host, repo? }. repo 가 있으면 그 저장소에 쓸 수 있는지도 본다 (join).
+async function withTokenPrompt(run, cfg) {
+  const { TOKEN_MISSING_CODES, changeToken } = await import("../lib/stores.mjs");
+  for (let tries = 0; ; tries++) {
+    try {
+      return await run();
+    } catch (e) {
+      if (!TOKEN_MISSING_CODES.has(e?.code) || !process.stdin.isTTY || !process.stderr.isTTY || tries >= 3) throw e;
+      const backend = e.params?.backend ?? cfg.backend;
+      const host = backend === "gitlab" ? (e.params?.host ?? cfg.host) : undefined;
+      warn(`tensei: ${describe(e)}`);
+      warn(t(backend === "gitlab" ? "cli.token.gitlab" : "cli.token.github", { host: host || "gitlab.com" }));
+      for (;;) {
+        const token = (await promptSecret(t("cli.token.prompt"), { single: true })).trim();
+        if (!token) throw e;
+        try {
+          await changeToken({ ...cfg, backend }, { backend, token, host });
+          warn(t("cli.token.saved"));
+          break;
+        } catch (err) {
+          // 토큰 값은 오류 문구에 들어가지 않는다 (changeToken 이 넣지 않는다)
+          warn(t("cli.token.retry", { error: describe(err) }));
+        }
+      }
+    }
+  }
 }
 
 // 연결 코드로 다른 PC가 쓰는 저장소에 연결한다. 코드는 명령 인자로 받지 않는다.
@@ -232,16 +279,18 @@ async function join() {
   if (!machine) throw new Error(t("cli.join.machineRequired"));
   const code = process.env.TENSEI_CONNECT || (await promptSecret(t("cli.join.prompt")));
   if (!code.trim()) throw new Error(t("cli.join.empty"));
-  await confirmGitlabHost(core.parseConnectCode(code));
-  reportSetup(await core.setup({ machine, store: flag("store"), connect: code }));
+  const link = core.parseConnectCode(code);
+  await confirmGitlabHost(link);
+  reportSetup(await withTokenPrompt(() => core.setup({ machine, store: flag("store"), connect: code }), { backend: link.backend, host: link.host, repo: link.repo }));
 }
 
 // 연결 코드가 gitlab.com 이 아닌 GitLab 서버를 가리키면, 그 서버로 토큰(TENSEI_GITLAB_TOKEN)을 보내기 전에 확인한다.
 // 다른 사람이 준 연결 코드로 낯선 서버에 토큰을 보내지 않게 하려는 것이다. 터미널이 아니면 --host 로 같은 서버를 적어야 한다.
 async function confirmGitlabHost(link) {
-  const { isDefaultGitlabHost } = await import("../lib/stores.mjs");
+  const { isDefaultGitlabHost, normalizeHost } = await import("../lib/stores.mjs");
   if (link.backend !== "gitlab" || isDefaultGitlabHost(link.host)) return;
-  if (flag("host")?.trim().toLowerCase() === link.host) return;
+  // https://, 끝의 / 를 떼고 비교한다. 주소 모양이 아니면 GITLAB_HOST_INVALID 로 바로 알린다 (같은 안내를 되풀이하지 않게).
+  if (flag("host") && normalizeHost(flag("host")) === link.host) return;
   const q = t("cli.gitlabHost.confirm", { host: link.host });
   if (!process.stdin.isTTY) throw new Error(t("cli.gitlabHost.needFlag", { host: link.host }));
   if (!(await confirm(q))) throw new Error(t("cli.gitlabHost.declined"));
@@ -312,8 +361,16 @@ async function del(cfg) {
   throw new Error(t("cli.delete.usage"));
 }
 
+// 저장소의 시각(UTC ISO)을 이 PC의 시각 "YYYY-MM-DD HH:MM" 으로 (훅 알림·대시보드와 같은 시각으로 보이게)
+function localTime(iso) {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return String(iso ?? "");
+  const pad = (v) => String(v).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
 const sessionLine = (s) =>
-  `${s.machine}  ${s.sessionId}  ${s.title}${s.messages != null ? t("cli.delete.messages", { n: s.messages }) : ""}${s.updatedAt ? `  ${String(s.updatedAt).slice(0, 16).replace("T", " ")}` : ""}`;
+  `${s.machine}  ${s.sessionId}  ${core.shownTitle(s)}${s.messages != null ? t("cli.delete.messages", { n: s.messages }) : ""}${s.updatedAt ? `  ${localTime(s.updatedAt)}` : ""}`;
 
 async function deleteSessionCmd(cfg, q) {
   if (!q) throw new Error(t("cli.delete.sessionRequired"));
@@ -431,7 +488,14 @@ async function config(cfg) {
     return print(langLine(cfg, false));
   }
   const up = await import("../lib/uploader.mjs");
-  const info = v !== undefined ? up.setIntervalMinutes(v) : up.scheduleInfo(cfg);
+  // 바꾸면 저장소의 이 PC 설정에도 적는다. 보기만 할 때는 다른 PC가 대시보드에서 바꿔 둔 이 PC의 간격을 먼저 받아 쓴다.
+  // 저장소에 닿지 못해도 이 PC의 설정으로 그대로 한다.
+  let info;
+  if (v !== undefined) info = await up.setIntervalMinutes(v);
+  else {
+    await up.syncSettings(cfg, { timeoutMs: 5000 });
+    info = up.scheduleInfo(core.loadConfig());
+  }
   print(scheduleLine(up, info, v !== undefined));
   if (v === undefined && lang === undefined) print(langLine(cfg, false));
 }
@@ -457,6 +521,8 @@ async function tokenInfo(cfg) {
   const src = tokenSource(cfg.backend, cfg.host);
   const dedicated = cfg.backend === "github" ? "TENSEI_GITHUB_TOKEN" : "TENSEI_GITLAB_TOKEN";
   if (!src?.source) return t("cli.token.none");
+  // 대시보드에서 저장한 토큰 (~/.tensei/tokens.json). 끝 4글자만 보인다.
+  if (src.saved) return t("cli.token.saved", { last4: src.last4 ?? "" });
   return src.dedicated ? src.source : t("cli.token.broad", { source: src.source, dedicated });
 }
 
@@ -470,7 +536,7 @@ function useCliLang(cfg) {
 }
 
 async function main() {
-  const cfg = core.loadConfig();
+  let cfg = core.loadConfig();
   // 훅은 훅 입력(대화 기록)으로 따로 정한다
   if (cmd !== "hook") useCliLang(cfg);
   const pos = positional();
@@ -486,6 +552,11 @@ async function main() {
     case "status": {
       const s = cfg.backend ? core.openStore(cfg) : null;
       const up = cfg.backend ? await import("../lib/uploader.mjs") : null;
+      // 다른 PC가 대시보드에서 이 PC의 자동 백업 간격을 바꿔 두었으면 먼저 받아 쓴다 (실패해도 이 PC의 설정으로 보여 준다)
+      if (up) {
+        await up.syncSettings(cfg, { timeoutMs: 5000 });
+        cfg = core.loadConfig();
+      }
       const sched = up?.scheduleInfo(cfg);
       return print({
         machine: cfg.machine,
@@ -513,7 +584,7 @@ async function main() {
       return print(await core.listMachines(cfg));
     case "list":
       for (const s of await core.listSessions(cfg, pos[0] ?? cfg.machine)) {
-        print(`${s.updatedAt.slice(0, 16).replace("T", " ")}  ${s.sessionId}  [${s.holder}]  ${s.title}  ${t("cli.list.messages", { n: s.messages })}  ${s.cwd}`);
+        print(`${localTime(s.updatedAt)}  ${s.sessionId}  [${s.holder}]  ${core.shownTitle(s)}  ${t("cli.list.messages", { n: s.messages })}  ${s.cwd}`);
       }
       return;
     case "pull": {

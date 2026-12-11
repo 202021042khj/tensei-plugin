@@ -11,13 +11,34 @@ export function startMockForge() {
   // commits: 브랜치에 반영된 커밋 수 (contents PUT/DELETE, git 데이터 API 커밋, GitLab 파일·커밋 API 각각 하나)
   // writes / bytesWritten: 커밋에 들어간 파일 쓰기 수와 크기. blobs: git 데이터 API 로 만든 blob 수.
   // blobSizes: git 데이터 API 로 만든 blob 마다의 크기 (조각을 다시 보냈는지 확인한다). paths: GitLab 커밋·파일 API 로 쓴 경로.
-  const stats = { requests: 0, writes: 0, bytesWritten: 0, commits: 0, blobs: 0, blobSizes: [], paths: [], messages: [] };
+  // moves: GitLab 커밋 API 의 move 동작 수 (PC 이름 바꾸기가 내용을 다시 보내지 않고 옮겼는지 확인한다).
+  const stats = { requests: 0, moves: 0, writes: 0, bytesWritten: 0, commits: 0, blobs: 0, blobSizes: [], paths: [], messages: [] };
   // limits.rateLimit: 앞으로 이 횟수만큼의 쓰기 요청을 '요청 한도 초과'로 거절한다 (retry-after: 1).
   // limits.listCap: GitHub contents API 폴더 목록을 이 개수로 자른다 (진짜 GitHub 은 1,000개).
   // limits.delayMs / delayMatch: 경로가 delayMatch(정규식, 없으면 전부)에 맞는 요청마다 이만큼 늦게 답한다 (느린 저장소).
   // limits.raceRef: 앞으로 이 횟수만큼, 브랜치를 옮기기 직전에 다른 PC가 먼저 커밋한 것처럼 만든다 (fast-forward 아님 → 422).
   // limits.fail: { match, after } — 경로가 match 에 맞는 쓰기 요청을 after 번 받아 준 다음 한 번 502 로 실패시킨다 (업로드 도중 끊김).
   const limits = { rateLimit: 0, listCap: Infinity, delayMs: 0, delayMatch: null, raceRef: 0, fail: null };
+  // 토큰 → 사용자. 테스트가 더하거나 고칠 수 있다 (토큰 바꾸기 확인용).
+  //   write: 저장소에 쓸 수 있는지 (GitHub 저장소 응답의 permissions.push, GitLab 권한 수준 Developer 이상)
+  //   scopes: GitLab 토큰 범위 (GET /personal_access_tokens/self). api 가 없으면 쓰기를 거절한다. bot: 프로젝트 액세스 토큰의 봇 사용자
+  // 쓸 수 없는 토큰의 쓰기 요청은 403 으로 거절한다.
+  const users = {
+    gh: new Map([
+      ["gh-token", { login: "me", name: "Me Tester", write: true }],
+      ["gh-other-token", { login: "other", name: "Other Person", write: true }],
+      ["gh-read-token", { login: "viewer", name: "Read Only", write: false }],
+    ]),
+    gl: new Map([
+      ["gl-token", { login: "me", name: "Me Tester", write: true, scopes: ["api"] }],
+      ["gl-other-token", { login: "other", name: "Other Person", write: true, scopes: ["api"] }],
+      ["gl-read-token", { login: "viewer", name: "Read Only", write: false, scopes: ["api"] }],
+      ["gl-readscope-token", { login: "other", name: "Other Person", write: true, scopes: ["read_api"] }],
+    ]),
+  };
+  const canWrite = (u) => u.write && (!u.scopes || u.scopes.includes("api"));
+  // GitLab 그룹 (테스트가 더한다). 이 안의 프로젝트는 POST /projects 의 namespace_id 로 만든다.
+  const groups = new Set();
   const commit = (r) => {
     r.head = crypto.randomBytes(20).toString("hex");
     stats.commits++;
@@ -66,11 +87,13 @@ export function startMockForge() {
 
     // ----- GitHub -----
     if (p.startsWith("/gh/")) {
-      if (req.headers.authorization !== "Bearer gh-token") return send(401, { message: "Bad credentials" });
+      const me = users.gh.get(String(req.headers.authorization ?? "").replace(/^Bearer /, ""));
+      if (!me) return send(401, { message: "Bad credentials" });
+      if (isWrite && !canWrite(me)) return send(403, { message: "Resource not accessible by personal access token" });
       const gp = p.slice(3);
-      if (gp === "/user") return send(200, { login: "me", name: "Me Tester", html_url: "https://github.com/me", avatar_url: "https://avatars.githubusercontent.com/u/1?v=4", email: "me@example.com" });
+      if (gp === "/user") return send(200, { login: me.login, name: me.name, html_url: `https://github.com/${me.login}`, avatar_url: "https://avatars.githubusercontent.com/u/1?v=4", email: `${me.login}@example.com` });
       if (gp === "/user/repos" && req.method === "POST") {
-        repos.set(`me/${body.name}`, newRepo(body.private));
+        repos.set(`${me.login}/${body.name}`, newRepo(body.private));
         return send(201, {});
       }
       let m;
@@ -109,7 +132,8 @@ export function startMockForge() {
             files.delete(e.path);
             continue;
           }
-          const buf = r.blobs.get(e.sha) ?? [...r.files.values()].find((b) => sha(b) === e.sha);
+          // 바탕 트리에 있는 파일의 blob 도 쓸 수 있다 (PC 이름 바꾸기가 내용을 다시 올리지 않고 옮길 때)
+          const buf = r.blobs.get(e.sha) ?? [...base.files.values(), ...r.files.values()].find((b) => sha(b) === e.sha);
           if (!buf) return send(422, { message: "Invalid tree info: tree.sha" });
           files.set(e.path, buf);
           writes++;
@@ -152,7 +176,7 @@ export function startMockForge() {
         return send(200, { object: { sha: body.sha } });
       }
       m = gp.match(/^\/repos\/([^/]+\/[^/]+)$/);
-      if (m) return repo(m[1]) ? send(200, { private: repo(m[1]).private, default_branch: "main" }) : send(404, { message: "Not Found" });
+      if (m) return repo(m[1]) ? send(200, { private: repo(m[1]).private, default_branch: "main", permissions: { admin: m[1].startsWith(`${me.login}/`), push: canWrite(me), pull: true } }) : send(404, { message: "Not Found" });
       m = gp.match(/^\/repos\/([^/]+\/[^/]+)\/git\/ref\/heads\/main$/);
       if (m) {
         const r = repo(m[1]);
@@ -167,7 +191,7 @@ export function startMockForge() {
         if (!r.head) return send(409, { message: "Git Repository is empty." });
         const files = m[2] === "main" ? r.files : r.trees.get(m[2])?.files;
         if (!files) return send(404, {});
-        return send(200, { truncated: false, tree: [...files.keys()].map((path) => ({ path, type: "blob" })) });
+        return send(200, { truncated: false, tree: [...files].map(([path, buf]) => ({ path, type: "blob", sha: sha(buf) })) });
       }
       // 원본 바이트는 git blob 으로만 준다.
       m = gp.match(/^\/repos\/([^/]+\/[^/]+)\/git\/blobs\/([0-9a-f]+)$/);
@@ -217,15 +241,30 @@ export function startMockForge() {
 
     // ----- GitLab -----
     if (p.startsWith("/gl/api/v4")) {
-      if (req.headers["private-token"] !== "gl-token") return send(401, { message: "401 Unauthorized" });
+      const me = users.gl.get(req.headers["private-token"]);
+      if (!me) return send(401, { message: "401 Unauthorized" });
+      if (isWrite && !canWrite(me)) return send(403, { message: "403 Forbidden" });
       const gp = p.slice("/gl/api/v4".length);
-      if (gp === "/user") return send(200, { username: "me", name: "Me Tester", web_url: `https://${req.headers.host}/me`, avatar_url: `https://${req.headers.host}/uploads/-/system/user/avatar/1/avatar.png`, email: "me@example.com" });
+      if (gp === "/user") return send(200, { username: me.login, name: me.name, web_url: `https://${req.headers.host}/${me.login}`, avatar_url: `https://${req.headers.host}/uploads/-/system/user/avatar/1/avatar.png`, email: `${me.login}@example.com`, ...(me.bot ? { bot: true } : {}) });
+      if (gp === "/personal_access_tokens/self") return send(200, { name: "tensei", scopes: me.scopes ?? ["api"], active: true });
+      // 네임스페이스: 사용자 자신(id 1) 과 groups 에 넣은 그룹 (id 100~). 없는 네임스페이스는 404.
+      let nm = gp.match(/^\/namespaces\/([^/]+)$/);
+      if (nm) {
+        const name = decodeURIComponent(nm[1]);
+        if (name === me.login) return send(200, { id: 1, kind: "user", full_path: me.login });
+        const gi = [...groups].indexOf(name);
+        return gi >= 0 ? send(200, { id: 100 + gi, kind: "group", full_path: name }) : send(404, { message: "404 Namespace Not Found" });
+      }
       if (gp === "/projects" && req.method === "POST") {
-        repos.set(`me/${body.path}`, { private: body.visibility === "private", files: new Map(), head: null });
-        return send(201, {});
+        // namespace_id 가 없으면 진짜 GitLab 처럼 개인 네임스페이스에 만든다
+        const ns = body.namespace_id >= 100 ? [...groups][body.namespace_id - 100] : me.login;
+        const full = `${ns}/${body.path}`;
+        if (repos.has(full)) return send(400, { message: { path: ["has already been taken"] } });
+        repos.set(full, { private: body.visibility === "private", files: new Map(), head: null });
+        return send(201, { path_with_namespace: full });
       }
       let m = gp.match(/^\/projects\/([^/]+\/[^/]+)$/);
-      if (m) return repo(m[1]) ? send(200, { visibility: repo(m[1]).private ? "private" : "public", default_branch: repo(m[1]).files.size ? "main" : null }) : send(404, {});
+      if (m) return repo(m[1]) ? send(200, { visibility: repo(m[1]).private ? "private" : "public", default_branch: repo(m[1]).files.size ? "main" : null, permissions: { project_access: { access_level: me.write ? (m[1].startsWith(`${me.login}/`) ? 50 : 30) : 20 }, group_access: null } }) : send(404, {});
       m = gp.match(/^\/projects\/([^/]+\/[^/]+)\/repository\/files\/(.+?)(\/raw)?$/);
       if (m) {
         const r = repo(m[1]);
@@ -254,12 +293,19 @@ export function startMockForge() {
         const r = repo(m[1]);
         if (!r) return send(404, {});
         for (const a of body.actions) {
-          if (a.action === "create" && r.files.has(a.file_path)) return send(400, { message: "A file with this name already exists" });
+          if ((a.action === "create" || a.action === "move") && r.files.has(a.file_path)) return send(400, { message: "A file with this name already exists" });
           if ((a.action === "update" || a.action === "delete") && !r.files.has(a.file_path)) return send(400, { message: "A file with this name doesn't exist" });
+          if (a.action === "move" && !r.files.has(a.previous_path)) return send(400, { message: "A file with this name doesn't exist" });
         }
         for (const a of body.actions) {
           if (a.action === "delete") r.files.delete(a.file_path);
-          else {
+          else if (a.action === "move") {
+            // 내용(content)을 주지 않으면 예전 파일의 내용 그대로 옮긴다 (진짜 GitLab 과 같이)
+            const buf = a.content !== undefined ? Buffer.from(a.content, "base64") : r.files.get(a.previous_path);
+            r.files.delete(a.previous_path);
+            r.files.set(a.file_path, buf);
+            stats.moves++;
+          } else {
             const buf = Buffer.from(a.content, "base64");
             r.files.set(a.file_path, buf);
             stats.paths.push(a.file_path);
@@ -304,7 +350,7 @@ export function startMockForge() {
   return new Promise((resolve) => {
     server.listen(0, "127.0.0.1", () => {
       const { port } = server.address();
-      resolve({ base: `http://127.0.0.1:${port}`, repos, stats, limits, close: () => new Promise((r) => server.close(r)) });
+      resolve({ base: `http://127.0.0.1:${port}`, repos, stats, limits, users, groups, close: () => new Promise((r) => server.close(r)) });
     });
   });
 }
