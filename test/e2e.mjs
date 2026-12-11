@@ -13,11 +13,17 @@ import { startMockForge } from "./mock-forge.mjs";
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const forge = await startMockForge();
 const line = (o) => JSON.stringify(o) + "\n";
-const cwdA = "C:\\work\\proj";
-// 이어받는 쪽 경로는 테스트를 돌리는 PC의 절대 경로여야 한다 (restore 가 이 PC 기준으로 path.resolve 한다).
-const cwdB = process.platform === "win32" ? "D:\\home\\proj" : "/home/proj";
+// 두 PC의 작업 경로. 테스트는 두 PC 모두 이 PC에서 흉내 내고, 양쪽 모두 이어받는 대상(--cwd)이 되므로
+// 테스트를 돌리는 PC의 절대 경로여야 한다 (restore 가 이 PC 기준으로 path.resolve 한다).
+const win = process.platform === "win32";
+const cwdA = win ? "C:\\work\\proj" : "/work/proj";
+const cwdB = win ? "D:\\home\\proj" : "/home/proj";
 const reEscape = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, (c) => "\\" + c);
-// 이 PC의 ~/.claude/projects 아래 폴더 이름 (encodeProjectDir 와 같은 규칙)
+// 대화 기록(JSON) 안에 적히는 모양: 역슬래시는 두 개로, 슬래시 쪽 모양은 그대로
+const jsonPath = (p) => JSON.stringify(p).slice(1, -1);
+const fwdPath = (p) => p.replace(/\\/g, "/");
+// ~/.claude/projects 아래 폴더 이름 (encodeProjectDir 와 같은 규칙)
+const dirA = cwdA.replace(/[^a-zA-Z0-9]/g, "-");
 const dirB = cwdB.replace(/[^a-zA-Z0-9]/g, "-");
 const ok = (msg) => console.log(`  ✓ ${msg}`);
 
@@ -189,12 +195,12 @@ async function scenario(backend) {
   }
 
   // A 에서 대화
-  const tr = path.join(T, "A", ".claude", "projects", "C--work-proj", "s1.jsonl");
+  const tr = path.join(T, "A", ".claude", "projects", dirA, "s1.jsonl");
   fs.mkdirSync(path.dirname(tr), { recursive: true });
   fs.writeFileSync(tr,
     line({ type: "user", message: { role: "user", content: "<command-name>/clear</command-name>" }, cwd: cwdA }) +
     line({ type: "user", message: { role: "user", content: "히어로 영상 자동재생으로 바꿔줘" }, cwd: cwdA, sessionId: "s1" }) +
-    line({ type: "assistant", message: { role: "assistant", content: [{ type: "text", text: `${cwdA}\\src\\Hero.tsx 를 고쳤습니다. C:/work/proj/README.md 도.` }] }, cwd: cwdA }));
+    line({ type: "assistant", message: { role: "assistant", content: [{ type: "text", text: `${cwdA}\\src\\Hero.tsx 를 고쳤습니다. ${fwdPath(cwdA)}/README.md 도.` }] }, cwd: cwdA }));
   const inA = { session_id: "s1", transcript_path: tr, cwd: cwdA, hook_event_name: "Stop" };
   const label = backend === "folder" ? store : backend === "github" ? "github.com/me/tensei-sessions" : `${new URL(forge.base).host}/me/tensei-sessions`;
   // 올린 턴에는 한 줄 알림 (저장소 이름·메시지 수), 키·토큰은 없어야 함
@@ -259,7 +265,7 @@ async function scenario(backend) {
   const res = JSON.parse(await run(B, "pull", "pcA", "s1", "--cwd", cwdB));
   const restored = fs.readFileSync(res.transcript, "utf8");
   for (const l of restored.trim().split("\n")) JSON.parse(l);
-  assert.ok(!restored.includes("work\\\\proj") && !restored.includes("C:/work/proj"));
+  assert.ok(!restored.includes(jsonPath(cwdA)) && !restored.includes(fwdPath(cwdA)));
   assert.equal(JSON.parse(restored.split("\n")[1]).cwd, cwdB);
   assert.match(JSON.parse(restored.split("\n")[2]).message.content[0].text, new RegExp(`^${reEscape(cwdB)}\\\\src\\\\Hero\\.tsx .* ${reEscape(cwdB)}/README\\.md`));
   assert.equal(res.baton.holder, "pcB");
@@ -575,7 +581,7 @@ async function plainFolder() {
   const a = await shAll("tensei.mjs", ["init", "--machine", "pcA", "--backend", "folder", "--store", store, "--no-encrypt"], A);
   assert.match(a.stderr, /--no-encrypt/);
   assert.match(a.stdout, /암호화 꺼짐/);
-  const tr = path.join(T, "A", ".claude", "projects", "C--work-proj", "p1.jsonl");
+  const tr = path.join(T, "A", ".claude", "projects", dirA, "p1.jsonl");
   fs.mkdirSync(path.dirname(tr), { recursive: true });
   fs.writeFileSync(tr, line({ type: "user", message: { role: "user", content: "평문 세션" } }));
   uploadNotice(await hook(A, "stop", { session_id: "p1", transcript_path: tr, cwd: cwdA }));
@@ -672,7 +678,7 @@ async function legacyStore() {
   console.log("\n[github, 0.1 형식 저장소]");
 
   await run(A, "init", "--machine", "pcA", "--backend", "github", "--repo", "tensei-sessions");
-  const tr = path.join(T, "A", ".claude", "projects", "C--work-proj", "s1.jsonl");
+  const tr = path.join(T, "A", ".claude", "projects", dirA, "s1.jsonl");
   fs.mkdirSync(path.dirname(tr), { recursive: true });
   fs.writeFileSync(tr, line({ type: "user", message: { role: "user", content: "옛 저장소 세션" } }));
   const inA = { session_id: "s1", transcript_path: tr, cwd: cwdA };
@@ -728,9 +734,9 @@ async function twoPcs(backend, name) {
   return { T, A, B, run, raw: storeAccess(backend, null), key: decodeCode(code).key };
 }
 
-// 대화 기록 파일 하나를 만든다 (C:\work\proj 의 세션)
+// 대화 기록 파일 하나를 만든다 (cwdA 의 세션)
 function transcript(E, id, text) {
-  const f = path.join(E.TENSEI_CLAUDE_HOME, "projects", "C--work-proj", `${id}.jsonl`);
+  const f = path.join(E.TENSEI_CLAUDE_HOME, "projects", dirA, `${id}.jsonl`);
   fs.mkdirSync(path.dirname(f), { recursive: true });
   fs.writeFileSync(f, line({ type: "user", message: { role: "user", content: text }, cwd: cwdA }));
   return { session_id: id, transcript_path: f, cwd: cwdA };
