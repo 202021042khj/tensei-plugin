@@ -1,0 +1,21 @@
+# main 에 합쳐진 커밋(Conventional Commits: feat:, fix: ...)을 모아 '릴리스 PR' 을 열어 둔다.
+# 그 PR 에는 다음 버전 번호, package.json·plugin.json 버전 올림, CHANGELOG.md 의 새 칸(릴리스 노트)이 들어 있다.
+# 릴리스 PR 을 승인해 합치면 v<버전> 태그와 GitHub Release 가 만들어진다.
+name: release-please
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  release-please:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: googleapis/release-please-action@v4
+        with:
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json
