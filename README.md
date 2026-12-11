@@ -1,32 +1,53 @@
-**English** · [한국어](README.ko.md)
+<p align="center">
+  <img src="docs/assets/banner.jpg" alt="tensei — pick up your Claude Code sessions on your other devices" width="100%">
+</p>
 
-<div align="center">
+<p align="center">
+  <a href="https://github.com/202021042khj/tensei-plugin/releases"><img src="https://img.shields.io/github/v/release/202021042khj/tensei-plugin?label=release&color=e5322d" alt="Latest release"></a>
+  <a href="https://github.com/202021042khj/tensei-plugin/actions/workflows/ci.yml"><img src="https://github.com/202021042khj/tensei-plugin/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="package.json"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT license"></a>
+  <a href="package.json"><img src="https://img.shields.io/badge/node-%E2%89%A518-339933.svg?logo=node.js&logoColor=white" alt="Node 18 or newer"></a>
+  <a href=".claude-plugin/plugin.json"><img src="https://img.shields.io/badge/Claude%20Code-plugin-d97757.svg" alt="Claude Code plugin"></a>
+  <img src="https://img.shields.io/badge/dependencies-0-success.svg" alt="No dependencies">
+</p>
 
-# tensei
-
-**Pick up your Claude Code sessions on your other computers.**
-Encrypted backups to your own GitHub/GitLab repository or synced folder, with a baton so only one computer continues a session.
-
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](package.json)
-[![Node >= 18](https://img.shields.io/badge/node-%3E%3D18-339933.svg?logo=node.js&logoColor=white)](package.json)
-[![Claude Code plugin](https://img.shields.io/badge/Claude%20Code-plugin-d97757.svg)](.claude-plugin/plugin.json)
-
-<!-- TODO: add a dashboard screenshot or GIF at docs/assets/dashboard.png -->
-<img src="docs/assets/dashboard.png" alt="tensei dashboard" width="820">
-
-</div>
+<p align="center">
+  <b>English</b> · <a href="README.ko.md">한국어</a>
+  <br>
+  <a href="#-quick-start">Quick start</a> ·
+  <a href="#-features">Features</a> ·
+  <a href="#-how-it-works">How it works</a> ·
+  <a href="#-dashboard">Dashboard</a> ·
+  <a href="#-security--privacy">Security</a> ·
+  <a href="#-faq">FAQ</a>
+</p>
 
 ---
 
-## Why
+`claude --resume` only continues conversations on the computer they started on. Begin something on your work PC and, at home, it isn't there.
 
-`claude --resume` only continues conversations on the same computer. Start something on your work PC, and at home it is not there.
+**tensei** (転生, *rebirth*) backs up the **full original transcript** of each Claude Code session (not a summary) to storage **you** own, and brings it back on your other device with the paths fixed up. The first device can be switched off. There is no tensei server: your conversations only ever go to your own repository or folder, encrypted.
 
-tensei backs up the **full original transcript** (not a summary) of each session to storage you own, and restores it on another of your computers with the paths fixed up. The original computer can be switched off. There is no tensei server: your conversations only go to your repository or folder.
+<table>
+  <tr>
+    <td width="33%" valign="top">
+      <h3>🔐 Encrypted</h3>
+      AES-256-GCM after brotli compression. Only ciphertext reaches the store; the key never leaves your devices except inside a connect code.
+    </td>
+    <td width="33%" valign="top">
+      <h3>🗂 Your storage</h3>
+      A private GitHub repo, a GitLab project (self-hosted too) or any synced folder. No account with us, because there is no "us".
+    </td>
+    <td width="33%" valign="top">
+      <h3>🏃 One baton</h3>
+      One device continues a session at a time, so conversations never silently fork or overwrite each other.
+    </td>
+  </tr>
+</table>
 
-## Quick start
+## 🚀 Quick start
 
-On **each** computer, install the plugin and the CLI:
+**1. On each device**, install the plugin and the CLI:
 
 ```bash
 claude plugin marketplace add 202021042khj/tensei-plugin
@@ -34,127 +55,228 @@ claude plugin install tensei@tensei
 npm install -g github:202021042khj/tensei-plugin
 ```
 
-On the **first** computer, pick a store and get a connect code:
+**2. On the first device**, pick a store and get a connect code:
 
 ```bash
-tensei init --machine work-pc --backend github   # or: --backend gitlab [--host gitlab.example.com]
-                                                  # or: --backend folder --store "D:/Sync/tensei"
+tensei init --machine work-pc --backend github   # or --backend gitlab [--host gitlab.example.com]
+                                                  # or --backend folder --store "D:/Sync/tensei"
 tensei link                                       # prints the join command and a secret connect code
 ```
 
-On the **other** computer, join (the connect code is read from a hidden prompt):
+**3. On every other device**, join. The connect code is read from a hidden prompt:
 
 ```bash
-tensei join --machine home-pc                     # folder stores: add --store "<same folder on this PC>"
+tensei join --machine home-pc                     # folder stores: add --store "<same folder on this device>"
 ```
 
-Done. In Claude Code, type `/tensei` for the dashboard, or ask *"show sessions from work-pc"*.
+That's it. In Claude Code, type **`/tensei`** for the dashboard, or just ask *"show sessions from work-pc"*.
 
-> The connect code is a secret. Never pass it as a command-line argument or paste it into chat, mail or issues. Outside a terminal, `tensei join` reads it from stdin or `TENSEI_CONNECT`.
+> [!IMPORTANT]
+> The connect code contains your encryption key. Never pass it as a command-line argument or paste it into chats, mail or issues. Outside a terminal, `tensei join` reads it from stdin or `TENSEI_CONNECT`.
 
-## Features
+> [!TIP]
+> No `gh` or `glab`? `tensei init` and `tensei join` ask for a token right in the terminal (hidden input), check it and carry on.
 
-- **Automatic backup**: a Stop hook notes which sessions changed; once the interval has passed (default 60 minutes) every changed session of this computer goes up in **one commit**. A SessionEnd hook makes sure the last turns are not left behind.
-- **Upload on demand**: `/tensei:upload [title]`, `tensei upload [session]`, or "Upload now" in the dashboard.
-- **Resume anywhere**: `/tensei:list [computer]` or plain words, pick a number, and the whole transcript is restored on this computer.
-- **Baton**: one session is continued by one computer at a time. A computer without the baton warns instead of uploading, so conversations never silently fork or overwrite each other.
-- **Encrypted by default**: AES-256-GCM for chunks, session lists and batons, brotli-compressed first.
-- **Small history**: transcripts are split into 256 KB chunks and only changed chunks are uploaded.
-- **Local dashboard**: devices, sessions, preview, resume, settings, key change, deletion.
-- **Key rotation**: `tensei rekey` re-encrypts every computer's backups and switches in a single step at the end.
-- **MCP tools** for Claude: list, restore, take baton, upload, machines, open dashboard.
-- **English or Korean** messages, following the language you use in Claude Code (`tensei config --lang ko|en|auto`).
+## ✨ Features
 
-## How it works
+| | |
+|---|---|
+| **Automatic backup** | A Stop hook notes which sessions changed. Once the interval has passed (60 minutes by default) every changed session on this device goes up in **one commit**. A SessionEnd hook makes sure the last turns are not left behind. |
+| **Upload now** | `/tensei:upload [title]`, `tensei upload [session]`, or *Upload now* in the dashboard. |
+| **Resume anywhere** | `/tensei:list [device]` or plain words, pick a number, and the whole transcript is restored on this device, with the working folder converted for it. |
+| **Baton** | A device without the baton warns instead of uploading. `tensei take` takes it back. |
+| **Small history** | Transcripts are split into 256 KB chunks; only changed chunks are uploaded. |
+| **Local dashboard** | Devices with OS icons, sessions, chat preview, resume, titles, settings, key change, deletion. |
+| **Key rotation** | `tensei rekey` re-encrypts every device's backups and switches over in one step at the end. |
+| **MCP tools** | Claude can list, restore, take the baton, upload, list devices and open the dashboard. |
+| **Your language** | Messages follow the language you use in Claude Code: English or Korean (`tensei config --lang ko\|en\|auto`). |
+| **Zero dependencies** | Plain Node.js 18+, nothing to `npm install` beyond the CLI itself. |
+
+## 🧭 How it works
 
 ```mermaid
 flowchart LR
-  A["Claude Code<br/>(this computer)"] -->|Stop / SessionEnd hook| B["changed sessions<br/>256 KB chunks"]
+  A["Claude Code<br/>work-pc"] -->|Stop / SessionEnd hook| B["changed sessions<br/>256 KB chunks"]
   B -->|brotli + AES-256-GCM<br/>one commit per interval| C[("your repo<br/>or synced folder")]
-  C -->|/tensei:list, restore| D["other computer<br/>~/.claude/projects"]
+  C -->|/tensei:list · resume| D["home-pc<br/>~/.claude/projects"]
   D -->|takes the baton| E["claude --resume"]
 ```
 
-1. After each turn the Stop hook records the session as changed. When the interval is up, changed chunks are compressed, encrypted and committed together (the commit message is always `tensei: sync`).
-2. On another computer you list sessions, pick one, and tensei writes the transcript to `~/.claude/projects/<folder>/<session>.jsonl`, with the working folder converted for that computer.
-3. Resuming takes the baton, so the first computer stops uploading that session until it takes it back (`tensei take`).
+1. After each turn the Stop hook records the session as changed. When the interval is up, changed chunks are compressed, encrypted and committed together. The commit message is always `tensei: sync`.
+2. On another device you list sessions and pick one. tensei writes the transcript to `~/.claude/projects/<folder>/<session>.jsonl`, converting the working folder for that device (it suggests one, and you confirm it).
+3. Resuming takes the baton, so the first device stops uploading that session until it takes it back.
 
-## Storage options
+## 🗄 Storage options
 
 | Backend | Where | Auth |
 |---|---|---|
 | `github` | Your private GitHub repo (default `<you>/tensei-sessions`) | `TENSEI_GITHUB_TOKEN` (recommended) → `GITHUB_TOKEN` / `GH_TOKEN` → logged-in `gh` |
 | `gitlab` | Your private GitLab project, group projects included; self-hosted via `--host` | `TENSEI_GITLAB_TOKEN` (recommended) → `GITLAB_TOKEN` → logged-in `glab` |
-| `folder` | A folder synced between your computers (Syncthing, NAS, cloud drive) | none |
+| `folder` | A folder synced between your devices (Syncthing, NAS, cloud drive) | none |
 
-A token saved from the dashboard or a setup prompt (`~/.tensei/tokens.json`, readable only by you) is used before all of these. GitHub/GitLab stores are always encrypted and public repositories are refused. Folder stores are encrypted by default (`--no-encrypt` opts out with a warning).
+A token saved from the dashboard or a setup prompt (`~/.tensei/tokens.json`, readable only by you) is used before all of these. GitHub and GitLab stores are always encrypted and public repositories are refused. Folder stores are encrypted by default (`--no-encrypt` opts out, with a warning).
 
-## Dashboard
+## 🖥 Dashboard
 
 ```bash
 tensei ui      # or type /tensei in Claude Code
 ```
 
-A local web app on `127.0.0.1:4377`, protected by a per-run access token. English by default, Korean optional (the choice is remembered). Left rail: **Devices**, **Add device**, **Settings**.
+A local web app on `127.0.0.1:4377`, protected by a per-run access token. English by default, Korean optional.
 
-- **Devices**: every computer with an OS icon (this one is labelled *This Mac* or *This PC*) in a 1 to 3 column grid. Next to sort, per-device settings (Mac / PC / Device settings): rename a device (one commit; other computers pick up the new name), automatic backup on/off and interval for any device (others apply it on their next run), delete.
-- **Sessions**: read-only preview of the last conversation, facts, activity log, title, working folder, delete. *Resume* / *Restore again* asks you to confirm the working folder, suggesting a path converted for this computer (e.g. `/Users/a/x` → `C:\Users\b\x`) or *Use original path*. Cancel does nothing.
-- **Add device**: shows the join command and the connect code separately.
-- **Settings**: account, token change (shows only its source and last 4 characters), store change, encryption key change (type `rekey` to confirm), language.
+- **Devices**: every device with an OS icon; this one shows as *This Mac* or *This PC*. Per-device settings: rename (one commit; other devices pick the new name up), automatic backup interval for any device, delete.
+- **Sessions**: a read-only preview of the last conversation, facts, activity log, title, working folder. *Resume* asks you to confirm the working folder and suggests one converted for this device (`/Users/a/x` → `C:\Users\b\x`), or *Use original path*. Cancel does nothing.
+- **Add device**: the join command and the connect code, shown separately.
+- **Settings**: account, token (only its source and last 4 characters are shown), store, encryption key, language.
 
-The tensei website's Dashboard button checks `GET /ping` on `127.0.0.1:4377` and opens the running dashboard in a new tab through `/launch`; if it is not running, it shows how to start it (`/tensei` or `tensei ui`).
+The tensei website's *Dashboard* button finds a running dashboard on `127.0.0.1:4377` and opens it in a new tab; if none is running it shows how to start one.
 
-## Security & privacy
+<table>
+  <tr>
+    <td><img src="docs/assets/site-download.jpg" alt="tensei website: download page"></td>
+    <td><img src="docs/assets/site-docs.jpg" alt="tensei website: dashboard docs"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>Download page</sub></td>
+    <td align="center"><sub>Docs</sub></td>
+  </tr>
+</table>
 
-- **Encryption**: the key is created on first setup at `~/.tensei/key` and only travels inside the connect code. Only ciphertext reaches the store.
-- **What is visible in the store**: the folder layout (`machines/<computer name>/sessions/<session ID>/…`), file sizes and commit times. Transcripts, titles, session lists, batons, settings and each device's OS and home folder are encrypted. Commit messages are always `tensei: sync`.
-- **Only transcripts move**: tensei reads and writes only `~/.claude/projects/<folder>/<session>.jsonl`. It never touches Claude credentials, logins or settings.
-- **Scoped tokens**: use a fine-grained GitHub token limited to the sessions repo (Contents: read and write, Metadata: read), or a GitLab project access token (Maintainer, `api`). Tokens are never printed; `tensei status` and the dashboard show only where the token comes from.
+## 🛡 Security & privacy
+
+- **Encryption**: the key is created on first setup at `~/.tensei/key` and only travels inside the connect code. Keep a copy somewhere safe: without it the backups cannot be read.
+- **What the store can see**: the folder layout (`machines/<device>/sessions/<session ID>/…`), file sizes and commit times. Transcripts, titles, session lists, batons, settings and each device's OS and home folder are encrypted. Pick device names that don't reveal your real name or company.
+- **Only transcripts move**: tensei reads and writes only `~/.claude/projects/<folder>/<session>.jsonl`. It never touches Claude credentials, logins or settings; sign in to Claude Code on each device yourself.
+- **Scoped tokens**: use a fine-grained GitHub token limited to the sessions repo (*Contents: read and write*, *Metadata: read*), or a GitLab project access token (*Maintainer*, `api`). Tokens are never printed.
 - **Git history is permanent**: if a key may have leaked, run `tensei rekey` and consider recreating the repository.
+- **Updates run code**: plugin updates install whatever is on `main`. Read the [release notes](https://github.com/202021042khj/tensei-plugin/releases) first, or pin the CLI to a commit: `npm install -g github:202021042khj/tensei-plugin#<commit>`.
 
-## Using it at work
+## 🏢 Using it at work
 
 tensei is for **your own account on your own devices**. It is not for sharing an account or working around usage limits.
 
-On Claude Team or Enterprise, conversations belong to your organisation. Check its policy before copying them anywhere; a company GitLab (`--backend gitlab --host <company host>`) keeps them in company storage. For a self-hosted GitLab, only `TENSEI_GITLAB_TOKEN` (or `GITLAB_TOKEN` when `GITLAB_HOST` names that server) is sent, never the `glab` login.
+On Claude Team or Enterprise, conversations belong to your organisation: check its policy before copying them anywhere. A company GitLab (`--backend gitlab --host <company host>`) keeps them in company storage. For a self-hosted GitLab, only `TENSEI_GITLAB_TOKEN` (or `GITLAB_TOKEN` when `GITLAB_HOST` names that server) is sent, never your `glab` login.
 
-## FAQ
+## ❓ FAQ
 
-**Is this Remote Control?** No. Remote Control drives a running session; tensei moves the transcript so you can resume it elsewhere, even with the first computer off.
+<details>
+<summary><b>Is this Remote Control?</b></summary>
 
-**How do I change the backup interval?** `tensei config --interval <minutes>` (0 = off, otherwise 15 to 1440) or the device settings in the dashboard.
+No. Remote Control drives a running session. tensei moves the transcript so you can resume it elsewhere, even with the first device switched off.
+</details>
 
-**Can I delete things from the store?** `tensei delete session <id | id prefix | title prefix>` and `tensei delete machine <name>`, or from the dashboard. Both ask for confirmation.
+<details>
+<summary><b>Does my code come along?</b></summary>
 
-**How do I update?** `claude plugin marketplace update tensei`, then `claude plugin update tensei@tensei`, restart Claude Code, and reinstall the CLI. Update every computer before running `tensei rekey`.
+No, only the conversation. Sync your code with git first.
+</details>
 
-**Are repeated images deduplicated?** Not yet. Each chunk is compressed and encrypted on its own; images are never stripped.
+<details>
+<summary><b>How fresh is a backup on the other device?</b></summary>
 
-## Troubleshooting
+Up to one interval old. When you resume, tensei says how old the backup is (*"last backup: 12 minutes ago (work-pc)"*). Need the latest turns? Run `/tensei:upload` on the first device before resuming.
+</details>
 
-Run `tensei status` first. Common cases:
+<details>
+<summary><b>How do I change the backup interval?</b></summary>
 
-- **`gh` / `glab` not installed** and **not logged in** are reported separately. In a terminal, `tensei init` / `join` prompt for a token (hidden input), check it, save it and continue.
-- **GitLab**: `GITLAB_HOST_AMBIGUOUS` (pass `--host`), `BRANCH_PROTECTED` (Maintainer role, or let Developers push), TLS errors on company servers (`NODE_EXTRA_CA_CERTS`).
-- **Synced folder**: `FOLDER_NOT_EMPTY` (use `<path>/tensei` or `--force`), `FOLDER_BUSY` (sync client lock, retried), `FOLDER_NOT_WRITABLE`, `FOLDER_UNREACHABLE`, `FOLDER_PARENT_MISSING`, `FOLDER_EMPTY_ON_JOIN`. The dashboard needs an absolute path; `~` is expanded.
-- Background upload errors go to `~/.tensei/logs/upload.log`.
+`tensei config --interval <minutes>` (0 turns it off, otherwise 15 to 1440), or the device settings in the dashboard.
+</details>
 
-The full reference (tokens, rekey, titles, intervals, renaming, deletion, layout) is in [README.ko.md](README.ko.md) and [CHANGELOG.md](CHANGELOG.md).
+<details>
+<summary><b>How do I delete things from the store?</b></summary>
 
-## Contributing
+`tensei delete session <id | id prefix | title prefix>` or `tensei delete machine <name>`, or from the dashboard. Both ask for confirmation. Deleted sessions are not uploaded again unless you upload them yourself. Git history keeps the old (encrypted) files.
+</details>
+
+<details>
+<summary><b>How do I update?</b></summary>
+
+```bash
+claude plugin marketplace update tensei
+claude plugin update tensei@tensei
+npm install -g github:202021042khj/tensei-plugin
+```
+
+Then restart Claude Code. Update every device before running `tensei rekey`.
+</details>
+
+## 🧰 Troubleshooting
+
+Run `tensei status` first.
+
+| Problem | What to do |
+|---|---|
+| `gh` / `glab` not installed or not logged in | Reported separately. In a terminal, `tensei init` / `join` ask for a token instead. |
+| `GITLAB_HOST_AMBIGUOUS` | Pass `--host <your GitLab>`. |
+| `BRANCH_PROTECTED` | Use the *Maintainer* role, or allow Developers to push to the default branch. |
+| TLS errors on a company server | Point `NODE_EXTRA_CA_CERTS` at your company's CA file. |
+| `FOLDER_NOT_EMPTY` | Use `<path>/tensei`, or `--force`. |
+| `FOLDER_BUSY`, `FOLDER_NOT_WRITABLE`, `FOLDER_UNREACHABLE` | Check the sync client and the path. The dashboard needs an absolute path; `~` is expanded. |
+| Background upload failed | See `~/.tensei/logs/upload.log` (keys and tokens are never logged). |
+
+<details>
+<summary><b>All commands</b></summary>
+
+In Claude Code:
+
+| Command | What it does |
+|---|---|
+| `/tensei` | Opens the dashboard (only when you type it). |
+| `/tensei:list [device]` | Lists another device's sessions; pick a number to resume. Plain words work too. |
+| `/tensei:upload [title]` | Uploads this conversation now, optionally with a title. |
+
+In a terminal:
+
+```bash
+tensei status
+tensei machines
+tensei list work-pc
+tensei pull work-pc <session> [--cwd <project folder on this device>]
+tensei take <session>                     # take the baton, keep the transcript
+tensei link                               # show the connect code for another device
+tensei join --machine <name> [--store <folder>] [--host <GitLab host>]
+tensei rekey                              # change the encryption key
+tensei upload [session] [--title "title"] # upload now
+tensei config --interval 60               # automatic backup interval in minutes (0 = off, 15–1440)
+tensei config --lang auto                 # message language: ko | en | auto
+tensei delete session <session>           # delete one session from the store
+tensei delete machine <device>            # delete one device's backups
+```
+</details>
+
+<details>
+<summary><b>Project layout</b></summary>
+
+```
+.claude-plugin/plugin.json       plugin manifest (version)
+hooks/hooks.json                 Stop, SessionEnd and SessionStart hooks
+skills/                          /tensei, /tensei:list, /tensei:upload
+bin/tensei.mjs                   CLI and hook entry point
+bin/mcp-server.mjs               MCP server (no dependencies)
+lib/ui-server.mjs, ui/           local dashboard
+lib/core.mjs                     backup, list, restore, baton, encryption, chunks, deletion
+lib/uploader.mjs                 queue, background upload, interval, manual upload
+lib/stores.mjs                   store adapters: folder / github / gitlab
+lib/i18n.mjs, lib/messages/      message language and strings (en, ko)
+test/                            unit and end-to-end tests (mock GitHub/GitLab, temp HOME)
+```
+</details>
+
+## 🤝 Contributing
 
 Issues and pull requests are welcome.
 
 ```bash
-npm test        # unit + end-to-end tests
+npm test        # unit + end-to-end tests, no network, never touches your real ~/.tensei
 ```
 
-When releasing, bump `version` in both `package.json` and `.claude-plugin/plugin.json` and add a `## <version> - YYYY-MM-DD` entry at the top of `CHANGELOG.md`.
+`main` is protected: open a pull request from a branch. Write commit messages (or squash-merge PR titles) as [Conventional Commits](https://www.conventionalcommits.org/): `feat: …`, `fix: …`, `feat!: …` for breaking changes. [release-please](https://github.com/googleapis/release-please) turns them into a release PR that bumps both version files and writes the release notes; merging it tags the release. Don't edit `CHANGELOG.md` or the versions by hand.
 
-## License
+## 📄 License
 
-MIT (see `package.json`).
+[MIT](package.json)
 
 ---
 
-tensei is an independent open-source project. It is not made, endorsed or supported by Anthropic. Claude and Claude Code are trademarks of Anthropic.
+<sub>tensei is an independent open-source project for Claude Code. It is not made, endorsed or supported by Anthropic. Claude and Claude Code are trademarks of Anthropic.</sub>

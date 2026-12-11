@@ -1,149 +1,230 @@
-[English](README.md) · **한국어**
+<p align="center">
+  <img src="docs/assets/banner.jpg" alt="tensei — 다른 기기에서 Claude Code 세션 이어받기" width="100%">
+</p>
 
-# tensei — 다른 컴퓨터에서 Claude Code 세션 이어받기
+<p align="center">
+  <a href="https://github.com/202021042khj/tensei-plugin/releases"><img src="https://img.shields.io/github/v/release/202021042khj/tensei-plugin?label=release&color=e5322d" alt="최신 릴리스"></a>
+  <a href="https://github.com/202021042khj/tensei-plugin/actions/workflows/ci.yml"><img src="https://github.com/202021042khj/tensei-plugin/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="package.json"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT 라이선스"></a>
+  <a href="package.json"><img src="https://img.shields.io/badge/node-%E2%89%A518-339933.svg?logo=node.js&logoColor=white" alt="Node 18 이상"></a>
+  <a href=".claude-plugin/plugin.json"><img src="https://img.shields.io/badge/Claude%20Code-plugin-d97757.svg" alt="Claude Code 플러그인"></a>
+  <img src="https://img.shields.io/badge/dependencies-0-success.svg" alt="의존성 없음">
+</p>
 
-`claude --resume` 은 같은 컴퓨터 안에서만 지난 대화를 잇습니다. tensei 는 그걸 **내 다른 컴퓨터에서도** 되게 합니다.
+<p align="center">
+  <a href="README.md">English</a> · <b>한국어</b>
+  <br>
+  <a href="#-빠른-시작">빠른 시작</a> ·
+  <a href="#-기능">기능</a> ·
+  <a href="#-동작-방식">동작 방식</a> ·
+  <a href="#-대시보드">대시보드</a> ·
+  <a href="#-보안과-개인정보">보안</a> ·
+  <a href="#-자주-묻는-질문">FAQ</a>
+</p>
 
-- **자동 백업 (기본 1시간마다)**: Claude 가 답할 때마다(Stop 훅) 바뀐 세션을 적어 두고, 정한 간격(기본 60분)이 지나면 이 컴퓨터의 바뀐 세션을 모두 모아 **커밋 하나로** 내 저장소에 올립니다. 세션을 끝낼 때(SessionEnd 훅) 남은 변경도 같은 간격에 맞춰 올립니다. 실제로 올린 턴에는 `✓ tensei: 지금까지의 대화를 저장소에 올렸습니다 (github.com/<계정>/tensei-sessions · 메시지 55개)` 같은 한 줄 알림이 뜹니다. 간격은 `tensei config --interval <분>` 이나 대시보드에서 바꾸고, 바로 올리려면 Claude Code 안에서 `/tensei:upload` 를 입력하거나 `tensei upload`, 대시보드의 '지금 올리기'를 씁니다 (아래 '자동 백업 간격').
-- **이어받기**: "회사PC 세션 목록 불러와줘" → 번호 고르기 → 원래 대화 기록 **전체**를 이 컴퓨터에 복원하고 경로를 맞춥니다. 요약이 아니라 원본입니다.
-- **바통**: 한 세션은 한 번에 한 컴퓨터만 이어갑니다. 바통이 없는 컴퓨터는 올리지 않고 경고만 해서, 대화가 몰래 갈라지거나 최신본을 덮어쓰지 않습니다.
+---
 
-Remote Control(켜져 있는 세션을 원격 조작)과는 다른 기능입니다. 원래 컴퓨터가 꺼져 있어도 됩니다.
+`claude --resume` 은 대화를 시작한 컴퓨터에서만 이어집니다. 회사 PC에서 하던 작업이 집에서는 보이지 않습니다.
 
-## 저장소 — 각자 자기 것을 씁니다
+**tensei**(転生, 환생)는 Claude Code 세션의 **대화 기록 원문 전체**(요약이 아닙니다)를 **내가 가진** 저장소에 백업하고, 다른 기기에서 경로를 맞춰 되살립니다. 처음 기기는 꺼져 있어도 됩니다. tensei 서버는 없습니다. 대화는 암호화된 채로 내 저장소나 폴더로만 갑니다.
 
-tensei 는 서버를 운영하지 않습니다. 대화 기록은 **사용자 본인의 저장소**에만 갑니다.
+<table>
+  <tr>
+    <td width="33%" valign="top">
+      <h3>🔐 암호화</h3>
+      brotli 로 압축한 뒤 AES-256-GCM 으로 암호화합니다. 저장소에는 암호문만 올라가고, 키는 연결 코드 안에 담길 때 말고는 내 기기를 떠나지 않습니다.
+    </td>
+    <td width="33%" valign="top">
+      <h3>🗂 내 저장소</h3>
+      비공개 GitHub 저장소, GitLab 프로젝트(자체 서버 포함), 또는 동기화 폴더. 가입할 서비스가 없습니다.
+    </td>
+    <td width="33%" valign="top">
+      <h3>🏃 바통 하나</h3>
+      한 세션은 한 번에 한 기기만 이어 갑니다. 대화가 몰래 갈라지거나 서로 덮어쓰지 않습니다.
+    </td>
+  </tr>
+</table>
 
-| backend | 저장 위치 | 인증 |
-|---|---|---|
-| `github` | 내 GitHub 비공개 저장소 (기본 `<내 계정>/tensei-sessions`) | `TENSEI_GITHUB_TOKEN` (권장, 아래 참고) → `GITHUB_TOKEN`/`GH_TOKEN` → 로그인된 `gh` 순서 |
-| `gitlab` | 내 GitLab 비공개 프로젝트. 회사 설치형은 `--host` | `TENSEI_GITLAB_TOKEN` (권장) → `GITLAB_TOKEN` → 로그인된 `glab` 순서. 회사 설치형(`--host`)에는 `TENSEI_GITLAB_TOKEN`, 또는 `GITLAB_HOST` 가 그 서버일 때의 `GITLAB_TOKEN` 만 씁니다 |
-| `folder` | 두 컴퓨터에서 동기화되는 폴더 (Syncthing, NAS, 드라이브) | 없음 |
+## 🚀 빠른 시작
 
-- **모든 저장소를 기본으로 암호화**합니다 (AES-256-GCM, 대화 조각·세션 목록·바통 모두). 키는 첫 설정 때 자동으로 만들어 `~/.tensei/key` 에 두며, 저장소에는 암호문만 올라갑니다. GitHub·GitLab 은 암호화를 끌 수 없고 공개 저장소는 거부합니다. 동기화 폴더만 `--no-encrypt` 로 끌 수 있으며(경고가 나옵니다), 0.1 에서 암호화 없이 쓰던 폴더는 그대로 쓰입니다. 나중에 `tensei rekey` 로 암호화를 켤 수 있습니다.
-- 대화 기록은 256KB 조각으로 나눠 **바뀐 마지막 조각만** 올립니다. 백업마다 대화 전체가 Git 이력에 쌓여 저장소가 불어나는 것을 막기 위해서입니다. 조각은 brotli 로 압축한 뒤 암호화합니다 (스크린숏이 많은 25MB 대화가 5~10MB 정도로 줄어듭니다). 0.1·0.2 초기에 압축 없이 올린 조각도 그대로 읽습니다.
-- 옮기는 것은 `~/.claude/projects/**/<세션>.jsonl` 대화 기록뿐입니다. 로그인 정보와 설정은 건드리지 않습니다.
-
-## 대시보드
-
-```bash
-tensei ui
-```
-
-브라우저에 대시보드가 열립니다. Claude Code 안에서는 `/tensei` 를 입력하면 바로 열립니다 ("tensei 대시보드 열어줘" 라고 해도 됩니다).
-
-- 처음이면 저장소 고르기 (GitHub / GitLab / 동기화 폴더)
-- 컴퓨터별 세션 목록, 바통 위치, 세션 제목 바꾸기 (이 PC가 올린 세션)
-- **이어받기** 버튼 → **터미널에서 열기** 로 바로 `claude --resume` 실행
-- 다른 PC 연결 코드 보기·복사, 바통만 가져오기, 암호화 키 바꾸기
-- 저장소에서 세션 하나 / 컴퓨터 하나의 기록 지우기 (이름을 다시 입력해 확인. 대화 기록 파일은 지우지 않음, 아래 '저장소에서 지우기')
-- 컴퓨터 이름 바꾸기 (이 PC도, 다른 PC도. 아래 '컴퓨터 이름 바꾸기')
-- 자동 백업 간격(끄기 / 30분 / 1시간 / 2시간 / 하루)과 다음 자동 백업 시각, 아직 안 올라간 세션 수, **지금 올리기** (이 PC의 세션)
-- 위쪽에 GitHub/GitLab 토큰을 어디서 가져오는지(`TENSEI_GITHUB_TOKEN`, `gh auth token` 등)만 표시합니다. 토큰 값은 보이지 않습니다.
-- **영어 / 한국어**: 브라우저 언어를 따릅니다 (한국어가 먼저면 한국어, 아니면 영어). 위쪽의 `EN / 한국어` 로 바꾸면 이 브라우저에 기억합니다 (대시보드 주소의 포트별, 기본 4377). 로컬 서버가 보내는 오류·안내도 고른 언어로 보이고, 번역이 없는 드문 문구만 플러그인 메시지 언어(아래 '메시지 언어')로 서버가 보낸 그대로 나옵니다. 터미널·훅·슬래시 명령의 메시지는 대시보드와 따로, Claude Code 에서 쓰는 언어를 따릅니다 (아래 '메시지 언어').
-
-- 위쪽 오른쪽 끝에 저장소 계정(GitHub/GitLab 프로필 사진과 이름, 누르면 프로필)이 보입니다. 동기화 폴더는 계정이 없어 폴더 아이콘만 보입니다.
-
-대시보드는 `127.0.0.1` 에만 열리고, 실행할 때마다 새 접속 토큰을 만듭니다. 다른 기기나 다른 웹사이트에서는 접근할 수 없습니다.
-
-- **새로고침해도 됩니다.** 토큰은 주소(`?t=…`)에서 지우고 그 브라우저 탭에만(sessionStorage) 둡니다. 탭을 닫으면 사라지고, 모든 요청에 `X-Tensei-Token` 헤더로 보냅니다. 쿠키는 쓰지 않습니다 (127.0.0.1 의 다른 페이지도 같은 사이트로 취급되기 때문).
-- 토큰 없이 열었거나 `tensei ui` 가 다시 켜져 토큰이 바뀌었으면 "대시보드 접속이 끝났습니다" 같은 안내가 뜹니다. Claude Code 에서 `/tensei` 를 입력하거나 터미널에서 `tensei ui` 를 실행해 새 주소로 여세요.
-- 계정 사진은 브라우저가 GitHub(`avatars.githubusercontent.com`) 또는 GitLab 서버·Gravatar 에서 직접 받습니다. 페이지의 CSP 는 그 출처의 사진만 허용하고, 주소를 넘기지 않습니다(`no-referrer`). 토큰은 설정한 GitHub/GitLab API 로만 갑니다.
-
-## 설치 (터미널)
+**1. 모든 기기에서** 플러그인과 CLI 를 설치합니다.
 
 ```bash
-# 1. 각 컴퓨터: Claude Code 플러그인과 tensei 명령 설치
 claude plugin marketplace add 202021042khj/tensei-plugin
 claude plugin install tensei@tensei
 npm install -g github:202021042khj/tensei-plugin
-
-# 2. 첫 컴퓨터: 저장소 고르기
-tensei init --machine 회사PC --backend github
-#   또는 --backend gitlab [--host gitlab.example.com]
-#   또는 --backend folder --store "D:/Sync/tensei"        (폴더도 기본으로 암호화)
-
-# 3. 첫 컴퓨터에서 연결 코드 보기
-tensei link
-#   → 다른 컴퓨터에서 실행할 명령과, tensei-secret:v1: 로 시작하는 연결 코드(비밀 값) 한 줄이 나옵니다
-
-# 4. 다른 컴퓨터에서 (동기화 폴더면 --store "<그 컴퓨터에서 같은 폴더의 경로>" 도 붙임)
-tensei join --machine 집PC
-#   연결 코드: ← 여기에 3번의 연결 코드를 붙여 넣고 Enter (화면에 보이지 않습니다)
-#   "기존 저장소에 연결, 회사PC 의 기록을 읽을 수 있음" 이 나오면 끝
 ```
 
-**연결 코드는 명령 인자로 넣지 않습니다.** 명령 인자는 셸 기록(PowerShell 의 PSReadLine, `~/.zsh_history` 등)과 프로세스 목록에 남기 때문입니다. `tensei join` 은 연결 코드를 숨김 입력으로 받고, 터미널이 아니면 stdin 이나 `TENSEI_CONNECT` 환경 변수에서 읽습니다. 터미널 폭 때문에 코드가 여러 줄로 나뉘어 복사됐어도 그대로 붙여 넣으면 이어지는 줄까지 읽습니다 (다 붙여 넣었는데 계속 기다리면 Enter 를 한 번 더 누르세요). 메신저·메일·이슈에도 붙여 넣지 마세요. 0.1 의 `tensei init ... --key <키>` 도 계속 되지만, 키가 셸 기록에 남는다는 경고가 나옵니다.
-
-다른 컴퓨터에서는 `init` 을 새로 하지 말고 `join` 을 쓰세요. 키 없이 이미 쓰는 저장소에 `init` 하면, tensei 는 새 키를 만들지 않고 멈춥니다. 새 키로는 기존 기록을 읽을 수 없기 때문입니다. `join` 은 저장소를 만들지 않고 연결만 하며, 키가 맞지 않으면 아무것도 저장하지 않습니다. 대시보드(`tensei ui`)에서 "다른 PC에서 이미 쓰고 있어요"를 골라 연결 코드를 붙여 넣어도 됩니다.
-
-### GitHub/GitLab 토큰을 세션 저장소 전용으로 (권장)
-
-`gh` 로그인 토큰은 계정의 **모든 저장소**에 접근할 수 있고, tensei 는 그 토큰을 훅과, 훅이 띄우는 백그라운드 업로드 프로세스 안에서 씁니다. 세션 저장소 하나에만 권한이 있는 토큰을 따로 만들어 `TENSEI_GITHUB_TOKEN` 에 두면, tensei 는 그것을 가장 먼저 씁니다 (`tensei status` 의 `token` 과 대시보드 위쪽에 어디서 가져왔는지 나옵니다).
-
-1. 첫 설정(`tensei init`)으로 저장소를 만든 뒤 — 또는 GitHub 에서 비공개 저장소 `tensei-sessions` 를 직접 만든 뒤 —
-2. GitHub → Settings → Developer settings → **Fine-grained personal access tokens** → Generate new token
-   - Repository access: **Only select repositories** → `<내 계정>/tensei-sessions`
-   - Repository permissions: **Contents: Read and write**, **Metadata: Read-only** (이 둘만)
-   - 만료 기간을 정해 두세요.
-3. 토큰을 `TENSEI_GITHUB_TOKEN` 환경 변수로 둡니다. 셸 기록에 남지 않게 하세요:
-   - Windows: 시작 → "환경 변수 편집" (`rundll32 sysdm.cpl,EditEnvironmentVariables`) 에서 사용자 변수로 추가
-   - macOS/Linux: `read -rs t && echo "export TENSEI_GITHUB_TOKEN=$t" >> ~/.zshrc && unset t` (bash 면 `~/.bashrc`)
-   - Claude Code 를 다시 시작해야 훅이 새 변수를 봅니다.
-
-GitLab 은 프로젝트 액세스 토큰(프로젝트 → Settings → Access tokens, 역할 **Maintainer**, 범위 `api`)을 `TENSEI_GITLAB_TOKEN` 에 두면 같은 효과입니다. GitLab 기본 설정에서는 보호된 기본 브랜치에 Maintainer 만 푸시할 수 있어서, Developer 역할로는 쓰기가 403 으로 거부됩니다 (Developer 로 쓰려면 Settings → Repository → Protected branches 에서 기본 브랜치의 'Allowed to push' 에 Developers 를 넣으세요). 전용 토큰은 프로젝트를 새로 만들 수 없으니 프로젝트는 먼저 만들어 두세요. 프로젝트 토큰의 사용자는 봇이라 프로젝트 이름을 짐작할 수 없으므로, `tensei init --backend gitlab --repo <그룹>/<프로젝트>` 처럼 전체 이름을 적으세요.
-
-### 암호화 키 바꾸기
-
-키가 유출됐을 수 있거나, 연결했던 컴퓨터를 더 이상 믿을 수 없으면:
+**2. 첫 기기에서** 저장소를 고르고 연결 코드를 봅니다.
 
 ```bash
-tensei rekey          # 또는 대시보드의 '키 바꾸기'
+tensei init --machine 회사PC --backend github     # 또는 --backend gitlab [--host gitlab.example.com]
+                                                  # 또는 --backend folder --store "D:/Sync/tensei"
+tensei link                                       # 다른 기기에서 실행할 명령과 비밀 연결 코드가 나옵니다
 ```
 
-- 새 키를 만들고, 저장소에 있는 **모든 컴퓨터의 기록**을 새 키로 다시 암호화해 새 위치(`k/<키 ID>/...`)에 씁니다. 다 쓴 뒤에 저장소 맨 위의 키 표식(`tensei-key.json`) 한 파일만 바꿔 전환하고, 예전 위치의 파일은 지웁니다.
-- 도중에 실패하면 표식은 그대로라 **예전 키와 예전 파일로 계속 쓸 수 있습니다**. 표식을 바꾼 직후 끊겨도 다음 실행 때 `~/.tensei/key.pending` 의 새 키로 마저 바꿉니다. 예전 키는 `~/.tensei/key.prev` 에 남습니다.
-- 끝나면 새 연결 코드가 나옵니다. 다른 컴퓨터는 예전 키로 아무것도 올리지 않고 "저장소의 암호화 키가 바뀌었습니다 … `tensei join` 으로 다시 연결하세요" 경고만 띄우니, 각 컴퓨터에서 `tensei join --machine <원래 이름>` 으로 다시 연결하세요.
-- 키를 바꾸는 동안에는 다른 컴퓨터에서 Claude Code 를 쓰지 마세요. 그 사이 올라간 내용은 새 위치에 빠질 수 있습니다 (다시 연결한 뒤 그 세션이 바뀌면 다음 자동 백업 때(또는 /tensei:upload) 전체를 다시 올립니다).
-- **Git 이력은 지워지지 않습니다.** GitHub/GitLab 의 예전 커밋에는 예전 키로 암호화된 기록이 남으니, 키가 유출됐다면 저장소를 지우고 새로 만드는 것이 가장 안전합니다.
-- 모든 컴퓨터를 0.2 이상으로 올린 뒤에 실행하세요. 0.1 은 키 표식을 모릅니다 (0.1 이 예전 위치에 쓰는 내용은 새 키 쪽에 섞이지 않고 무시됩니다).
-- GitHub·GitLab 에서는 수십 개 파일을 커밋 하나로 묶어 씁니다. 저장소의 요청 한도(rate limit)에 걸리면 "요청 한도(rate limit)에 걸려 N초 기다렸다가 이어 갑니다" 를 보여 주고 기다렸다 이어 가니 창을 닫지 마세요.
-- 예전 위치는 통째로 비웁니다. 옮긴 파일뿐 아니라 동기화 프로그램이 만든 충돌 사본(`(conflicted copy …)`, `.sync-conflict-…`)이나 세션 목록에 없는 조각도 지우고, 옮기지 않고 지운 파일과 지우지 못한 파일의 이름을 알려 줍니다. tensei 형식이 아닌 이름 때문에 멈추지는 않습니다.
-- 암호화 없이 쓰던 동기화 폴더에서 실행하면 암호화를 켜는 것이 됩니다.
+**3. 나머지 기기에서** 연결합니다. 연결 코드는 화면에 보이지 않는 입력으로 받습니다.
 
-**0.1 과 0.2 컴퓨터를 섞어 쓰는 동안 (한 대씩 업데이트할 때).** 0.2 는 바통을 암호화하지만, 0.1 은 평문 바통만 읽습니다. 그래서 0.2 는 바통을 쓸 때 평문 자리(`batons/<세션ID>.json`)에 컴퓨터 이름 없는 자리표시("tensei 0.2 PC (이 PC의 tensei 도 업데이트하세요)")를 함께 둡니다. 0.1 컴퓨터는 이 세션을 다른 컴퓨터가 가져갔다고 보고 올리지 않으며, 그 이름으로 경고합니다. 0.1 컴퓨터에서 그 세션을 이어가려면 그 컴퓨터를 0.2 로 올리세요. 0.1 컴퓨터가 `tensei take` 등으로 바통을 다시 가져가면 0.2 도 그쪽을 따릅니다. 키 바꾸기(`tensei rekey`)만은 모든 컴퓨터를 올린 뒤에 하세요.
-**0.2 가 한 번 올린 세션은 0.2 이상에서만 이어받을 수 있습니다.** 0.2 는 조각을 새 형식(brotli 압축, `.br.enc`)으로 다시 올리면서 예전 형식 조각을 지우는데, 0.1 은 새 형식을 읽지 못합니다 (0.1 에는 세션이 목록에 보이지만 이어받으면 "대화 기록 조각 0 가 저장소에 없습니다…" 오류가 납니다). 컴퓨터 사이를 오가며 이어받기 전에 모든 컴퓨터를 0.2 로 올리세요.
+```bash
+tensei join --machine 집PC                         # 동기화 폴더면 --store "<이 기기에서 같은 폴더의 경로>"
+```
 
-예전에 `tensei@tensei-local` 로 설치했다면 `claude plugin marketplace remove tensei-local` 로 지우고 위 1번을 다시 실행하세요. 업데이트는 `claude plugin marketplace update tensei` 로 목록을 새로 받고, `claude plugin update tensei@tensei` 로 플러그인을 새 버전으로 바꾼 뒤 Claude Code 를 다시 시작하고, `npm install -g github:202021042khj/tensei-plugin` 으로 CLI 도 다시 설치하면 됩니다 (`marketplace update` 만으로는 설치된 플러그인이 바뀌지 않습니다). 0.2 는 모든 컴퓨터를 업데이트한 뒤에 다른 PC에서 이어받거나 `tensei rekey` 를 쓰세요. 개발 중에는 이 폴더에서 `claude --plugin-dir .` 로 바로 띄워 보고, `node bin/tensei.mjs` 로 CLI 를 쓸 수 있습니다.
+끝입니다. Claude Code 에서 **`/tensei`** 를 입력하면 대시보드가 열리고, *"회사PC 세션 목록 불러와줘"* 처럼 말해도 됩니다.
 
-## 쓰기
+> [!IMPORTANT]
+> 연결 코드에는 암호화 키가 들어 있습니다. 명령 인자로 넣거나 메신저·메일·이슈에 붙여 넣지 마세요. 터미널이 아니면 `tensei join` 은 stdin 이나 `TENSEI_CONNECT` 에서 읽습니다.
 
-Claude Code 안에서:
+> [!TIP]
+> `gh`·`glab` 이 없어도 됩니다. `tensei init`·`tensei join` 이 터미널에서 토큰을 바로 물어보고(숨김 입력) 확인한 뒤 이어 갑니다.
 
-| 입력 | 하는 일 |
+## ✨ 기능
+
+| | |
 |---|---|
-| `/tensei` | 대시보드를 브라우저에 바로 엽니다. 입력했을 때만 실행되고, 대화 중에 저절로 열리지는 않습니다. |
-| `/tensei:list [컴퓨터]` | 다른 컴퓨터의 세션 목록을 보여 주고, 번호를 고르면 이어받습니다. "회사PC 세션 목록 불러와줘" 처럼 말해도 됩니다. |
-| `/tensei:upload [제목]` | **지금 이 대화**를 자동 백업 간격과 상관없이 바로 올리고 `✓ tensei: 지금까지의 대화를 저장소에 올렸습니다 (github.com/<계정>/tensei-sessions · 메시지 55개)` 한 줄로 알려 줍니다. 제목을 적으면 세션 목록에 그 제목으로 보입니다 (`/tensei:upload 로그인 버그 수정`). 바통이 다른 컴퓨터에 있으면 올리지 않고 알려 줍니다. |
+| **자동 백업** | Stop 훅이 바뀐 세션을 적어 두고, 간격(기본 60분)이 지나면 이 기기의 바뀐 세션을 모두 **커밋 하나로** 올립니다. SessionEnd 훅이 마지막 몇 턴까지 챙깁니다. |
+| **지금 올리기** | `/tensei:upload [제목]`, `tensei upload [세션]`, 대시보드의 *지금 올리기*. |
+| **어디서든 이어받기** | `/tensei:list [기기]` 나 말로 요청하고 번호를 고르면, 작업 경로를 이 기기에 맞게 바꿔 대화 전체를 되살립니다. |
+| **바통** | 바통이 없는 기기는 올리지 않고 경고합니다. `tensei take` 로 다시 가져옵니다. |
+| **작은 이력** | 대화 기록을 256KB 조각으로 나누고 바뀐 조각만 올립니다. |
+| **로컬 대시보드** | OS 아이콘이 붙은 기기 목록, 세션, 대화 미리보기, 이어받기, 제목, 설정, 키 바꾸기, 지우기. |
+| **키 바꾸기** | `tensei rekey` 가 모든 기기의 백업을 다시 암호화하고 마지막에 한 번에 전환합니다. |
+| **MCP 도구** | Claude 가 목록 보기, 이어받기, 바통 가져오기, 올리기, 기기 목록, 대시보드 열기를 할 수 있습니다. |
+| **내 언어로** | 메시지는 Claude Code 에서 쓰는 언어(영어·한국어)를 따릅니다 (`tensei config --lang ko\|en\|auto`). |
+| **의존성 없음** | Node.js 18 이상만 있으면 됩니다. |
 
-- "3번 이어받을래" → 안내되는 `claude --resume <ID>` 를 새 터미널에서 실행
-- `/tensei:upload` 는 지금 세션의 ID 를 Claude Code 가 스킬에 넣어 주는 `${CLAUDE_SESSION_ID}` 로 알아냅니다. 이 값을 받지 못하는 예전 Claude Code 에서는 이 프로젝트 폴더에서 가장 최근에 바뀐 대화를 올리고, 그렇게 했다고 알림에 적습니다 (같은 폴더에서 세션 여러 개를 동시에 쓰면 터미널에서 `tensei upload <세션ID>` 를 쓰세요).
-- 0.1 에서 쓰던 `/tensei` (세션 목록)는 `/tensei:list` 로 옮겼습니다.
+## 🧭 동작 방식
 
-### 세션 제목
+```mermaid
+flowchart LR
+  A["Claude Code<br/>회사PC"] -->|Stop / SessionEnd 훅| B["바뀐 세션<br/>256KB 조각"]
+  B -->|brotli + AES-256-GCM<br/>간격마다 커밋 하나| C[("내 저장소<br/>또는 동기화 폴더")]
+  C -->|/tensei:list · 이어받기| D["집PC<br/>~/.claude/projects"]
+  D -->|바통 가져오기| E["claude --resume"]
+```
 
-세션 목록의 제목은 아래 순서로 정합니다 (앞의 것이 있으면 앞의 것).
+1. 턴이 끝날 때마다 Stop 훅이 세션을 '바뀜'으로 적습니다. 간격이 차면 바뀐 조각을 압축·암호화해 한꺼번에 커밋합니다. 커밋 메시지는 늘 `tensei: sync` 입니다.
+2. 다른 기기에서 세션을 골라 이어받으면, 대화 기록을 `~/.claude/projects/<폴더>/<세션>.jsonl` 에 쓰고 작업 경로를 이 기기에 맞게 바꿉니다 (경로를 제안하고, 확인을 받습니다).
+3. 이어받으면 바통이 넘어와, 처음 기기는 바통을 되찾기 전까지 그 세션을 올리지 않습니다.
 
-1. **tensei 로 붙인 제목**: `/tensei:upload <제목>`, `tensei upload <세션ID> --title "제목"`, 대시보드 세션 상세의 **제목 바꾸기**. 다음 자동 백업에서도 그대로 남습니다.
-2. **Claude Code 의 `/rename <제목>`**: Claude Code 가 대화 기록에 적어 두는 제목(마지막 것)을 다음 백업 때 가져옵니다.
-3. Claude Code 가 지어 둔 제목이나 요약 (대화 기록에 있을 때)
-4. 첫 요청 (0.1 의 제목)
-5. 없으면 제목 없음 (메시지 언어에 따라 `(제목 없음)` / `(no title)`, 대시보드는 화면 언어로)
+## 🗄 저장소 고르기
 
-- 제목을 붙이는 가장 쉬운 방법은 Claude Code 에서 `/rename 로그인 버그 수정` 이나 `/tensei:upload 로그인 버그 수정` 입니다. `/rename` 은 다음 백업 때 반영되고, `/tensei:upload` 는 바로 올립니다.
-- 대시보드에서는 이 PC가 올린 세션만 제목을 바꿀 수 있습니다 (다른 PC의 세션 목록은 그 PC의 백업만 고칩니다. 두 PC가 같은 목록을 고치면 서로 덮어쓰기 때문입니다). 제목은 80자까지이고, 비우고 저장하면 붙인 제목을 지우고 자동 제목(`/rename`, 첫 요청 …)으로 돌아갑니다. 제목 바꾸기는 세션 목록만 고쳐 커밋 하나로 올립니다.
-- 제목도 암호화한 세션 목록 안에 들어가, 저장소에는 평문으로 남지 않습니다. 세션을 이어받으면 붙인 제목도 따라갑니다.
-- 0.1 이 올린 세션(제목이 첫 요청)은 다음 백업 때 위 순서로 다시 정합니다.
+| 백엔드 | 위치 | 인증 |
+|---|---|---|
+| `github` | 비공개 GitHub 저장소 (기본 `<계정>/tensei-sessions`) | `TENSEI_GITHUB_TOKEN`(권장) → `GITHUB_TOKEN` / `GH_TOKEN` → 로그인한 `gh` |
+| `gitlab` | 비공개 GitLab 프로젝트 (그룹 프로젝트 포함, `--host` 로 자체 서버) | `TENSEI_GITLAB_TOKEN`(권장) → `GITLAB_TOKEN` → 로그인한 `glab` |
+| `folder` | 기기끼리 동기화되는 폴더 (Syncthing, NAS, 클라우드 드라이브) | 없음 |
+
+대시보드나 설정 중 입력한 토큰(`~/.tensei/tokens.json`, 나만 읽을 수 있음)을 가장 먼저 씁니다. GitHub·GitLab 저장소는 늘 암호화하고, 공개 저장소는 거부합니다. 동기화 폴더도 기본으로 암호화합니다 (`--no-encrypt` 로 끌 수 있지만 경고가 나옵니다).
+
+## 🖥 대시보드
+
+```bash
+tensei ui      # 또는 Claude Code 에서 /tensei
+```
+
+`127.0.0.1:4377` 에서 실행할 때마다 새 접근 토큰으로 보호되는 로컬 웹 앱입니다. 기본은 영어이고 한국어를 고를 수 있습니다.
+
+- **기기**: 모든 기기를 OS 아이콘과 함께 보여 줍니다. 이 기기는 *This Mac* 또는 *This PC* 로 나옵니다. 기기마다 이름 바꾸기(커밋 하나, 다른 기기는 다음 실행 때 새 이름을 따름), 자동 백업 간격(다른 기기 것도), 지우기.
+- **세션**: 마지막 대화 미리보기(읽기 전용), 정보, 활동 기록, 제목, 작업 경로. *이어받기* 는 작업 경로를 확인받습니다. 이 기기에 맞게 바꾼 경로를 제안하거나(`/Users/a/x` → `C:\Users\b\x`) *원래 경로 사용* 을 고를 수 있고, 취소하면 아무것도 하지 않습니다.
+- **기기 추가**: 연결 명령과 연결 코드를 따로 보여 줍니다.
+- **설정**: 계정, 토큰(어디서 왔는지와 끝 4자리만), 저장소, 암호화 키, 언어.
+
+tensei 웹사이트의 *Dashboard* 버튼은 `127.0.0.1:4377` 에서 실행 중인 대시보드를 찾아 새 탭으로 열고, 없으면 실행 방법을 보여 줍니다.
+
+<table>
+  <tr>
+    <td><img src="docs/assets/site-download.jpg" alt="tensei 웹사이트: 다운로드 페이지"></td>
+    <td><img src="docs/assets/site-docs.jpg" alt="tensei 웹사이트: 대시보드 문서"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>다운로드 페이지</sub></td>
+    <td align="center"><sub>문서</sub></td>
+  </tr>
+</table>
+
+## 🛡 보안과 개인정보
+
+- **암호화**: 키는 첫 설정 때 `~/.tensei/key` 에 만들어지고, 연결 코드 안에서만 옮겨집니다. 키를 잃으면 백업을 읽을 수 없으니 따로 보관하세요.
+- **저장소에서 보이는 것**: 폴더 구조(`machines/<기기>/sessions/<세션 ID>/…`), 파일 크기, 커밋 시각. 대화 내용·제목·세션 목록·바통·설정·기기의 OS 와 홈 폴더는 암호화됩니다. 기기 이름에는 실명이나 회사명을 쓰지 마세요.
+- **대화 기록만 옮깁니다**: tensei 는 `~/.claude/projects/<폴더>/<세션>.jsonl` 만 읽고 씁니다. Claude 로그인 정보와 설정은 건드리지 않으니, 각 기기에서 Claude Code 에 직접 로그인하세요.
+- **전용 토큰**: 세션 저장소 하나로 제한한 GitHub fine-grained 토큰(*Contents: Read and write*, *Metadata: Read-only*)이나 GitLab 프로젝트 액세스 토큰(*Maintainer*, `api`)을 쓰세요. 토큰은 화면에 찍지 않습니다.
+- **Git 이력은 남습니다**: 키가 새었을 수 있으면 `tensei rekey` 를 실행하고 저장소를 새로 만드는 것도 고려하세요.
+- **업데이트는 코드를 실행합니다**: 플러그인 업데이트는 그때의 `main` 을 받습니다. [릴리스 노트](https://github.com/202021042khj/tensei-plugin/releases)를 먼저 보거나, CLI 를 커밋으로 고정해 설치하세요: `npm install -g github:202021042khj/tensei-plugin#<커밋>`.
+
+## 🏢 회사에서 쓸 때
+
+tensei 는 **내 계정으로, 내 기기끼리** 쓰는 도구입니다. 계정을 함께 쓰거나 사용량 한도를 피하는 용도가 아닙니다.
+
+Claude Team·Enterprise 의 대화는 조직의 데이터입니다. 어디로든 옮기기 전에 회사 정책을 확인하세요. 회사 GitLab(`--backend gitlab --host <회사 호스트>`)을 쓰면 회사 저장소에만 남습니다. 자체 GitLab 에는 `TENSEI_GITLAB_TOKEN`(또는 `GITLAB_HOST` 가 그 서버일 때의 `GITLAB_TOKEN`)만 보내고, `glab` 로그인은 보내지 않습니다.
+
+## ❓ 자주 묻는 질문
+
+<details>
+<summary><b>Remote Control 과 같은 건가요?</b></summary>
+
+아닙니다. Remote Control 은 실행 중인 세션을 원격으로 조작합니다. tensei 는 대화 기록을 옮겨, 처음 기기가 꺼져 있어도 다른 곳에서 이어 가게 합니다.
+</details>
+
+<details>
+<summary><b>코드도 같이 옮겨지나요?</b></summary>
+
+아니요, 대화만 옮깁니다. 코드는 git 등으로 먼저 맞추세요.
+</details>
+
+<details>
+<summary><b>다른 기기의 백업은 얼마나 최신인가요?</b></summary>
+
+길면 간격 하나만큼 늦습니다. 이어받을 때 *"마지막 백업: 12분 전 (회사PC)"* 처럼 알려 줍니다. 최신 턴까지 필요하면 처음 기기에서 `/tensei:upload` 로 먼저 올리세요.
+</details>
+
+<details>
+<summary><b>자동 백업 간격은 어떻게 바꾸나요?</b></summary>
+
+`tensei config --interval <분>` (0 은 끄기, 그 밖에는 15~1440), 또는 대시보드의 기기 설정.
+</details>
+
+<details>
+<summary><b>저장소에서 지울 수 있나요?</b></summary>
+
+`tensei delete session <ID | ID 앞부분 | 제목 앞부분>`, `tensei delete machine <이름>`, 또는 대시보드에서. 둘 다 확인을 받습니다. 지운 세션은 직접 다시 올리기 전에는 다시 올라오지 않습니다. Git 이력에는 (암호화된) 예전 파일이 남습니다.
+</details>
+
+<details>
+<summary><b>업데이트는 어떻게 하나요?</b></summary>
+
+```bash
+claude plugin marketplace update tensei
+claude plugin update tensei@tensei
+npm install -g github:202021042khj/tensei-plugin
+```
+
+그다음 Claude Code 를 다시 시작하세요. `tensei rekey` 는 모든 기기를 업데이트한 뒤에 실행하세요.
+</details>
+
+## 🧰 문제 해결
+
+먼저 `tensei status` 를 실행하세요.
+
+| 문제 | 해결 |
+|---|---|
+| `gh`·`glab` 이 없거나 로그인하지 않음 | 둘을 구분해 알려 줍니다. 터미널에서는 `tensei init`·`join` 이 토큰을 대신 물어봅니다. |
+| `GITLAB_HOST_AMBIGUOUS` | `--host <GitLab 주소>` 를 붙이세요. |
+| `BRANCH_PROTECTED` | *Maintainer* 역할을 쓰거나, 기본 브랜치에 Developers 푸시를 허용하세요. |
+| 회사 서버의 TLS 오류 | `NODE_EXTRA_CA_CERTS` 에 회사 CA 파일을 지정하세요. |
+| `FOLDER_NOT_EMPTY` | `<경로>/tensei` 를 쓰거나 `--force`. |
+| `FOLDER_BUSY`, `FOLDER_NOT_WRITABLE`, `FOLDER_UNREACHABLE` | 동기화 프로그램과 경로를 확인하세요. 대시보드는 절대 경로가 필요하고 `~` 는 풀어 줍니다. |
+| 백그라운드 업로드 실패 | `~/.tensei/logs/upload.log` 를 보세요 (키·토큰은 남기지 않습니다). |
+
+<details>
+<summary><b>전체 명령</b></summary>
+
+Claude Code 에서:
+
+| 명령 | 하는 일 |
+|---|---|
+| `/tensei` | 대시보드를 엽니다 (입력했을 때만). |
+| `/tensei:list [기기]` | 다른 기기의 세션 목록을 보여 주고, 번호를 고르면 이어받습니다. 말로 해도 됩니다. |
+| `/tensei:upload [제목]` | 지금 이 대화를 바로 올립니다. 제목을 붙일 수 있습니다. |
 
 터미널에서:
 
@@ -151,119 +232,51 @@ Claude Code 안에서:
 tensei status
 tensei machines
 tensei list 회사PC
-tensei pull 회사PC <세션ID> [--cwd <이 컴퓨터의 프로젝트 경로>]
-tensei take <세션ID>     # 대화는 그대로 두고 바통만 가져오기 (저장소의 어느 컴퓨터에도 없는 세션은 거부)
-tensei link              # 다른 컴퓨터를 연결할 연결 코드 보기
-tensei join --machine <이름> [--store <폴더>] [--host <GitLab 호스트>]   # 연결 코드로 연결 (코드는 숨김 입력. --host: gitlab.com 이 아닌 GitLab 서버를 터미널 밖에서 확인할 때)
-tensei rekey             # 암호화 키 바꾸기
-tensei upload [세션ID] [--title "제목"]   # 간격과 상관없이 지금 올리기 (세션 ID 없이: 안 올라간 변경 모두. --session <ID> 로 적어도 됨)
-tensei config --interval 60   # 자동 백업 간격 (분). 0 = 끄기, 15~1440
-tensei config --lang auto     # 알림·CLI 메시지 언어: ko | en | auto (아래 '메시지 언어')
-tensei delete session <세션ID>   # 저장소에서 세션 하나 지우기 (아래 '저장소에서 지우기')
-tensei delete machine <컴퓨터>   # 저장소에서 컴퓨터 하나의 기록 모두 지우기
+tensei pull 회사PC <세션> [--cwd <이 기기의 프로젝트 경로>]
+tensei take <세션>                         # 대화는 두고 바통만 가져오기
+tensei link                               # 다른 기기를 연결할 연결 코드 보기
+tensei join --machine <이름> [--store <폴더>] [--host <GitLab 호스트>]
+tensei rekey                              # 암호화 키 바꾸기
+tensei upload [세션] [--title "제목"]       # 지금 올리기
+tensei config --interval 60               # 자동 백업 간격(분). 0 = 끄기, 15~1440
+tensei config --lang auto                 # 메시지 언어: ko | en | auto
+tensei delete session <세션>               # 저장소에서 세션 하나 지우기
+tensei delete machine <기기>               # 기기 하나의 백업 모두 지우기
 ```
+</details>
 
-### 자동 백업 간격
+<details>
+<summary><b>프로젝트 구조</b></summary>
 
-턴마다 커밋하면 GitHub 이 자동화 남용으로 볼 수 있어서, 자동 백업은 **저장소마다 간격당 커밋 하나**입니다.
+```
+.claude-plugin/plugin.json       플러그인 정보 (version)
+hooks/hooks.json                 Stop, SessionEnd, SessionStart 훅
+skills/                          /tensei, /tensei:list, /tensei:upload
+bin/tensei.mjs                   CLI 와 훅 진입점
+bin/mcp-server.mjs               MCP 서버 (의존성 없음)
+lib/ui-server.mjs, ui/           로컬 대시보드
+lib/core.mjs                     백업·목록·복원·바통·암호화·조각·지우기
+lib/uploader.mjs                 대기열·백그라운드 업로드·간격·직접 올리기
+lib/stores.mjs                   저장소 어댑터: folder / github / gitlab
+lib/i18n.mjs, lib/messages/      메시지 언어와 문구 (en, ko)
+test/                            단위·e2e 테스트 (가짜 GitHub/GitLab, 임시 HOME)
+```
+</details>
 
-- Stop 훅은 바뀐 세션을 `~/.tensei/queue` 에 적기만 하고(네트워크 없음) 바로 끝납니다. 마지막 자동 백업에서 간격이 지났으면 백그라운드 업로드 프로세스를 띄워, 이 컴퓨터의 바뀐 세션을 **모두 모아 커밋 하나로** 올립니다. 세션을 여러 개 열어 두어도 자동 커밋은 이 컴퓨터에서 간격당 하나입니다.
-- 간격 안의 턴에는 아무것도 표시하지 않습니다. 세션마다 처음 한 번만 "tensei: 자동 백업은 1시간마다 한 번, 이 PC의 바뀐 세션을 모아 올립니다 (다음: 14:05 이후 첫 턴). 지금 올리려면 /tensei:upload …" 가 뜹니다.
-- 세션을 끝낼 때(종료, `/clear`, 다른 세션으로 `/resume`, `claude -p` 실행이 끝날 때)도 간격을 지킵니다. SessionEnd 훅은 남은 변경을 적어 두고, 간격이 찼으면 바로 올리고, 아니면 **간격이 차는 시각에 올리도록 예약**합니다 (작은 백그라운드 프로세스 `tensei upload --worker --when-due` 하나가 그 시각까지 기다립니다). 그래서 세션을 몇 번 끝내도 자동 커밋은 간격당 하나이고, Claude Code 를 닫아도 컴퓨터가 켜져 있으면 그 시각에 마지막 몇 턴까지 올라갑니다. 그 전에 컴퓨터를 끄면 다음에 Claude Code 를 켤 때(SessionStart) 올립니다. 예약은 `tensei status` 와 대시보드에 시각으로 나옵니다. Claude Code 는 SessionEnd 훅을 설정한 timeout(이 플러그인은 10초, 따로 정하지 않으면 1.5초)까지만 기다리므로, 훅은 업로드·예약 프로세스만 띄우고 바로 끝납니다.
-- `tensei config --interval <분>`: `0` 은 끄기(직접 올릴 때만), 그 밖에는 15~1440 분. 대시보드에서는 끄기 / 30분 / 1시간 / 2시간 / 하루 중에서 고릅니다. `tensei status` 의 `autoBackup`, `nextAutoBackupAt` 에 다음 자동 백업 시각이 나옵니다.
-- **직접 올리기**(`/tensei:upload`, `tensei upload [세션ID]`, 대시보드의 '지금 올리기')는 간격과 상관없이 바로 올리고, 자동 백업 간격은 바꾸지 않습니다. 다만 저장소마다 **커밋은 1분에 하나까지**라, 1분 안에 다시 누르면 기다렸다가 그 사이 누른 것과 함께 커밋 하나로 올립니다.
-- 저장소가 요청 한도(403/429, GitHub 의 secondary rate limit 등)를 알리면 그 시간만큼 이 컴퓨터의 업로드를 모두 쉬었다가 다시 합니다.
-- 큰 세션은 백그라운드에서 올라갑니다. 조각이 올라갈 때마다 진행 상황을 `~/.tensei/uploads` 에 적어, 끊겨도 다음에 남은 조각만 올립니다. 세션 목록에는 다 올라간 세션만 보입니다. 업로드 프로세스가 도중에 죽으면(작업 관리자, 오류, 절전) 다음 턴의 Stop 훅이 알아보고 이어서 올립니다. "올리는 중" 알림은 실제로 올리고 있을 때, 업로드 하나에 한 번만 뜹니다. 오류는 `~/.tensei/logs/upload.log` 에 남습니다 (키·토큰은 남기지 않습니다). GitLab 은 한 요청이 너무 커지지 않게 4MB(압축 후)마다 커밋을 나눕니다.
-- 그래서 **다른 컴퓨터에는 원래 컴퓨터의 마지막 몇 턴이 아직 없을 수 있습니다.** 이어받으면 "마지막 백업: 12분 전 (회사PC)…" 처럼 얼마나 된 백업인지 알려 줍니다. 최신 내용이 필요하면 원래 컴퓨터에서 `/tensei:upload`(또는 `tensei upload`, 대시보드의 '지금 올리기')로 먼저 올린 뒤 이어받으세요.
+## 🤝 기여하기
 
-### 메시지 언어
-
-훅 알림(`✓ tensei: …`), 백그라운드 업로드 기록(`~/.tensei/logs/upload.log`), `tensei` 명령의 출력과 오류, MCP 도구 결과의 문구는 **사용자가 Claude Code 에서 쓰는 언어**를 따릅니다. 지금은 한국어와 영어를 지원하고, 언어를 알 수 없거나 지원하지 않는 언어면 영어로 씁니다. 앞에서부터 처음 정해지는 것을 씁니다:
-
-1. **tensei 설정**: `tensei config --lang ko` / `--lang en` 으로 고정합니다. `--lang auto`(기본)는 아래 순서로 정합니다. 저장소를 설정하기 전에도 바꿀 수 있고, `~/.tensei/config.json` 의 `lang` 에 적힙니다. 대시보드 API(`GET/POST /api/config` 의 `lang`)로도 읽고 바꿀 수 있습니다.
-2. **Claude Code 의 응답 언어 설정** `language` (`settings.json`): 관리 설정 > 프로젝트 로컬(`.claude/settings.local.json`) > 프로젝트(`.claude/settings.json`) > 사용자(`~/.claude/settings.json`) 순서. `"korean"`·`"한국어"` 등은 한국어, `"english"` 는 영어, 그 밖의 언어(`"japanese"` 등)는 지원하지 않아 영어입니다.
-3. **이 세션에서 최근에 쓴 요청** (훅·MCP): 대화 기록의 끝부분만 읽어 사용자가 직접 쓴 최근 요청 몇 개를 봅니다. 도구 결과·명령(`/clear` 등)·코드 블록·경로는 세지 않습니다. 한글이 많으면 한국어, 아니면 영어.
-4. **OS·터미널 언어** (세션 밖에서 실행한 `tensei` 명령만): `LC_ALL` > `LC_MESSAGES` > `LANG`, 없으면 OS 언어(Intl).
-5. 영어.
-
-`TENSEI_LANG=ko|en` 환경 변수는 이 모두보다 앞섭니다 (스크립트·테스트용). `tensei config` 와 `tensei status` 의 `lang` 에 지금 언어와 그 까닭(`source`)이 나옵니다. 종료 코드와 JSON 출력의 키·코드 값은 언어와 상관없이 같습니다. 대시보드 화면의 언어는 따로 고릅니다 (브라우저 언어, 화면의 언어 선택).
-
-### 컴퓨터 이름 바꾸기
-
-대시보드의 컴퓨터 목록에서 컴퓨터 이름을 바꿀 수 있습니다 (이 PC도, 다른 PC도).
-
-- 저장소의 `machines/<예전 이름>/` 아래(대화 조각, 백업 설정)를 `machines/<새 이름>/` 으로 **커밋 하나로** 옮깁니다. 조각은 다시 올리지 않고 그대로 옮깁니다 (GitHub 은 같은 blob, GitLab 은 move). 세션 목록은 새 이름으로 고쳐 다시 암호화하고, 그 컴퓨터를 가리키는 바통과 지운 세션 기록도 새 이름으로 고칩니다.
-- **이 PC**면 이 PC의 설정(`~/.tensei/config.json` 의 machine)도 바로 바뀝니다. 올리는 중이면 끝나기를 기다렸다가 바꿉니다. `TENSEI_MACHINE` 환경 변수로 이름을 정해 쓰는 중이면 바꾸지 않습니다.
-- **다른 PC**면 저장소의 이름 기록(`renamed.json.enc`, 암호화)을 그 PC가 다음 실행 때(자동 백업, 세션 시작, `tensei status`, 대시보드) 보고 스스로 새 이름으로 바꿉니다. 예전 이름으로는 다시 올리지 않습니다. 이름을 바꾸는 순간 그 PC가 올리던 중이어도, 커밋 직전에 알아보고 새 이름 아래로 다시 올립니다.
-- 이미 있는 이름(대소문자만 달라도 같은 이름으로 봅니다), 지운 컴퓨터의 이름, 다른 컴퓨터의 예전 이름은 쓸 수 없습니다. 같은 컴퓨터를 예전 이름으로 되돌리는 것은 됩니다. 예전 이름으로 직접 다시 연결하면(`tensei join --machine <예전 이름>`) 그 이름을 다시 쓸 수 있습니다.
-
-### 저장소에서 지우기
-
-필요 없어진 세션이나, 더 쓰지 않는 컴퓨터의 기록을 저장소에서 지울 수 있습니다.
+이슈와 PR 을 환영합니다.
 
 ```bash
-tensei delete session <세션ID | ID 앞부분 | 제목 앞부분> [--machine <컴퓨터>] [--yes]
-tensei delete machine <컴퓨터> [--yes]
+npm test        # 단위 + e2e 테스트. 네트워크를 쓰지 않고, 실제 ~/.tensei 를 건드리지 않습니다
 ```
 
-대시보드에서는 세션 상세의 **저장소에서 이 세션 지우기**, 컴퓨터 목록의 각 컴퓨터 옆 휴지통 버튼(**지우기**)으로 지웁니다. 확인 창에 세션 제목(또는 세션 ID 앞 8자)이나 컴퓨터 이름을 그대로 입력해야 지워집니다.
+`main` 은 보호되어 있으니 브랜치에서 PR 을 올리세요. 커밋 메시지(Squash 로 합치면 PR 제목)는 [Conventional Commits](https://www.conventionalcommits.org/) 형식으로 씁니다: `feat: …`, `fix: …`, 호환이 깨지면 `feat!: …`. [release-please](https://github.com/googleapis/release-please) 가 이를 모아 두 버전 파일을 올리고 릴리스 노트를 쓴 릴리스 PR 을 열고, 그 PR 을 합치면 릴리스 태그가 붙습니다. `CHANGELOG.md` 와 버전은 손으로 고치지 마세요.
 
-- **세션 하나**: 그 세션의 대화 조각(끊겨 남은 조각, 0.1 형식 `.part` 조각까지 그 세션 폴더 전체), 세션 목록 항목(제목 포함), 바통(암호문과 0.1 컴퓨터용 평문 자리표시)을 **커밋 하나로** 지웁니다 (동기화 폴더는 한 번에). 어느 컴퓨터의 세션이든 지울 수 있습니다. 다른 컴퓨터가 그 세션을 이어받아 바통을 가지고 있으면 바통은 그대로 둡니다.
-- 맞는 세션이 여럿이면(제목 앞부분이 같은 세션 등) 지우지 않고 후보를 보여 줍니다. 세션 ID 를 더 길게 적거나 `--machine` 으로 고르세요.
-- **컴퓨터 하나**: `machines/<컴퓨터>/` 아래 전부와 그 컴퓨터가 가진 바통을 모두 커밋 하나로 지웁니다. 저장소에 없는 이름은 거부합니다. 지운 컴퓨터의 바통은 아무도 막지 않습니다. 이 컴퓨터 자신도 지울 수 있지만 경고하고, 그 뒤로는 이 컴퓨터가 아무것도 올리지 않습니다.
-- 터미널에서는 지울 내용을 보여 주고 확인을 묻습니다 (컴퓨터는 이름을 그대로 입력). `--yes` 면 묻지 않고, 터미널이 아닌 곳에서 실행하면 `--yes` 가 있어야 지웁니다.
-- **대화 기록 파일은 지우지 않습니다.** 이 컴퓨터와 다른 컴퓨터의 `~/.claude/projects` 에 있는 Claude Code 대화 기록은 그대로이고, 저장소의 백업만 지웁니다.
-- **다시 올라오지 않습니다.** 지운 세션·컴퓨터는 저장소의 삭제 기록(`deleted.json.enc`, 암호화된 작은 파일. 컴퓨터 이름·세션 ID 가 평문으로 남지 않습니다)에 적힙니다. 그 컴퓨터의 자동 백업은 지운 세션을 다시 올리지 않고 세션마다 한 번 "⚠ tensei: 이 세션은 다른 곳에서 삭제되어 자동 백업하지 않습니다 — 다시 올리려면 /tensei:upload …" 라고 알립니다. **직접 올리면**(`/tensei:upload`, `tensei upload <세션ID>`, 대시보드의 '지금 올리기') 처음부터 다시 올리고 삭제 기록에서 빼며, 그 뒤로는 다시 자동 백업합니다.
-- 지운 컴퓨터는 다음 백업 때 알아보고 "⚠ tensei: 이 PC의 기록이 저장소에서 삭제되었습니다 — 다시 쓰려면 tensei join --machine <이름> 으로 다시 연결하세요 …" 라고 알린 뒤 자동 백업·직접 올리기·이어받기 모두 하지 않습니다 (스스로 다시 만들지 않습니다). 같은 이름으로 `tensei join` 하면 삭제 기록에서 빠지고, 계속 쓰는 세션은 처음부터 다시 올라갑니다.
-- 올리는 중에 지워도 반쯤 되살아나지 않습니다. 이 컴퓨터의 것을 지울 때는 이 컴퓨터의 업로드가 끝나기를 기다렸다가 지우고, 다른 컴퓨터가 올리는 중이면 그쪽이 커밋 직전에 바뀐 것을 알아보고 다시 확인합니다. 올리던 컴퓨터 자신이 지워졌으면 다음 쓰기 전에(동기화 폴더는 파일마다, GitLab 은 중간 커밋마다) 멈추고, 그 사이 올려 둔 조각과 바통을 커밋 하나로 치워 컴퓨터 목록에 다시 나타나지 않습니다.
-- **Git 이력에는 남습니다.** GitHub/GitLab 은 지운 파일이 예전 커밋에 (암호화된 채로) 남습니다. tensei 는 이력을 고쳐 쓰지 않습니다. 이력까지 없애려면 저장소를 지우고 새로 만드세요. 키가 새어 나갔을 수 있으면 `tensei rekey` 로 키도 바꾸세요 (예전 이력은 예전 키로만 풀립니다).
-- 0.1 이 올린 세션도 지울 수 있습니다. 다만 0.1 컴퓨터는 삭제 기록을 모르므로, 0.1 컴퓨터에서 계속 쓰는 세션은 다시 올라올 수 있습니다. 먼저 모든 컴퓨터를 0.2 로 올리세요.
-- MCP 도구(대화 중 Claude 가 부르는 도구)로는 지울 수 없습니다. 지우기는 터미널이나 대시보드에서 사람이 직접 합니다.
+## 📄 라이선스
 
-## 알아 둘 것
+[MIT](package.json)
 
-- **대화 기록만 옮기고, 로그인 정보는 건드리지 않습니다.** tensei 가 읽고 올리는 것은 `~/.claude/projects/<폴더>/<세션 ID>.jsonl` 뿐입니다. Claude 로그인 정보(`.credentials.json` 등)와 `~/.claude` 의 다른 파일은 읽지도 옮기지도 않습니다 (설정 파일은 메시지 언어를 정하려고 `language` 값만 읽습니다). 각 컴퓨터에서 Claude Code 에 직접 로그인하세요.
-- **자기 계정으로, 자기 컴퓨터끼리 쓰세요.** 계정을 함께 쓰거나 여러 계정을 돌려 가며 사용량 한도를 피하는 용도가 아닙니다.
-- **Team·Enterprise 등 조직 계정의 대화**는 회사의 데이터이고 회사의 정책이 적용됩니다. 개인 저장소·폴더로 백업하기 전에 회사 정책을 확인하세요.
-- **Anthropic 의 공식 제품이 아닙니다.** tensei 는 Claude Code 용 독립 오픈소스 프로젝트이며 Anthropic 이 만들거나 보증·지원하지 않습니다. Claude 와 Claude Code 는 Anthropic 의 상표입니다.
-- **코드 상태는 따라오지 않습니다.** 대화 기록만 옮깁니다. 다른 컴퓨터에서 바꾼 코드는 git 등으로 먼저 맞추세요.
-- **비공식 형식에 기대고 있습니다.** Claude Code 문서는 대화 기록(JSONL) 형식이 버전마다 바뀔 수 있다고 합니다. 다른 컴퓨터로 옮긴 기록을 `--resume` 으로 여는 것도 공식 지원 방식은 아닙니다.
-- **같은 이미지를 따로 줄이지 않습니다.** 대화에 같은 스크린숏(base64)이 여러 번 들어 있어도 조각마다 그대로 압축·암호화해 올립니다. 조각마다 암호화에 새 임의 값(salt·IV)을 쓰므로 저장소 쪽에서 같은 내용을 알아볼 수도 없습니다. 같은 이미지를 한 번만 올리는 것(내용 주소 기반 중복 제거)은 나중에 할 일로 남겨 두었습니다. 이미지를 빼고 올리는 옵션도 없습니다 (기본으로 이미지를 지우지 않습니다).
-- **업무 코드가 담긴 대화**를 개인 저장소로 옮기는 것은 회사 보안 정책에 걸릴 수 있습니다.
-- **키를 잃으면 백업을 읽을 수 없습니다.** `~/.tensei/key` 를 안전한 곳에 따로 보관하세요.
-- **암호화해도 남는 정보.** 대화 내용·제목·작업 경로·바통(누가 이어가는지)은 암호화되지만, 다음은 저장소를 볼 수 있는 사람에게 보입니다: 파일 경로의 **컴퓨터 이름**(`machines/<이름>/`)과 **세션 ID**(임의의 UUID), 세션마다의 **조각 수와 파일 크기**(대화 길이를 짐작할 수 있음), 그리고 Git 커밋의 **시각**(언제 Claude 를 썼는지). 키를 바꾸기 전(0.1 과 같은 위치)에는 0.1 컴퓨터를 위해 바통 자리에 평문 자리표시가 있어, 어떤 세션에 바통이 있는지와 그 시각도 보입니다 (컴퓨터 이름은 없음). 커밋 메시지는 모두 `tensei: sync` 라서 이름·ID·메시지 수를 담지 않습니다. 경로까지 가리는 것은 하지 않았습니다 — 크기와 시각은 Git 이력에서 어차피 보이므로 가리는 효과가 작고, 기존 저장소와의 호환이 복잡해지기 때문입니다. 컴퓨터 이름이 신경 쓰이면 `--machine` 에 실명·회사명이 드러나지 않는 이름을 쓰세요.
-- **설치 경로는 GitHub main 입니다.** `claude plugin marketplace update`·`claude plugin update` 와 `npm install -g github:202021042khj/tensei-plugin` 은 그때의 main 을 그대로 받아, 훅과 백그라운드 업로드로 실행합니다. 이 코드는 대화 기록·암호화 키·저장소 토큰에 접근하므로, main 에 악성 변경이 들어가면(계정 탈취 등) 다음 업데이트 때 그대로 실행됩니다. 업데이트 전에 CHANGELOG 와 커밋을 확인하고, CLI 는 확인한 커밋으로 고정해 설치할 수 있습니다: `npm install -g github:202021042khj/tensei-plugin#<커밋>`. 전용 토큰(위)을 쓰면 피해 범위가 세션 저장소 하나로 줄어듭니다.
-- 경로 변환은 대화 기록 안의 원래 작업 경로 문자열을 새 경로로 바꾸는 방식입니다.
+---
 
-## 버전 올리기
-
-플러그인은 main 브랜치에 푸시하면 바로 배포됩니다. 별도 릴리스는 필요 없습니다.
-
-1. `.claude-plugin/plugin.json` 과 `package.json` 의 `version` 을 함께 올립니다. Claude Code 는 이 값이 바뀌어야 설치된 플러그인을 새로 받습니다.
-2. `CHANGELOG.md` 맨 위에 `## <버전> - YYYY-MM-DD` 칸을 만들고 바뀐 점을 `- ` 목록으로 적습니다 (영어).
-3. main 에 푸시합니다. tensei 사이트의 Download 페이지가 한 시간 안에 새 버전과 패치 노트를 보여 줍니다.
-
-## 구조
-
-```
-.claude-plugin/plugin.json       플러그인 정보 (version 은 여기서만 관리)
-CHANGELOG.md                     버전별 변경 내용 (사이트 패치 노트)
-.claude-plugin/marketplace.json  로컬 설치용 마켓플레이스
-.mcp.json                        MCP 서버 등록
-hooks/hooks.json                 Stop(바뀐 세션 적기·간격마다 자동 백업), SessionEnd(남은 변경을 간격에 맞춰 올리기·예약), SessionStart(바통 확인·끊긴 업로드 잇기)
-skills/tensei/SKILL.md           /tensei — 대시보드 열기 (입력했을 때만)
-skills/list/SKILL.md             /tensei:list — 다른 컴퓨터의 세션 목록·이어받기 (자연어 요청으로도)
-skills/upload/SKILL.md           /tensei:upload [제목] — 지금 대화를 바로 올리기
-bin/tensei.mjs                   CLI + 훅 진입점
-bin/mcp-server.mjs               MCP 서버 (의존성 없음)
-lib/ui-server.mjs, ui/index.html 로컬 대시보드
-lib/core.mjs                     백업·목록·복원·바통·암호화·조각·지우기(삭제 기록)
-lib/uploader.mjs                 대기열·백그라운드 업로드·자동 백업 간격·직접 올리기
-lib/local.mjs                    ~/.tensei 아래 잠금 파일·로그·JSON 쓰기
-lib/stores.mjs                   저장소 어댑터: folder / github / gitlab
-lib/errors.mjs                   오류의 고정 코드 (대시보드가 영어·한국어로 보여 줄 때 쓰는 열쇠)와 문구 열쇠
-lib/i18n.mjs                     메시지 언어 정하기(설정·Claude Code language·대화 내용·OS 언어)와 t(key, 값)
-lib/messages/en.mjs, ko.mjs      훅·업로드·CLI·MCP 문구 (언어마다 한 파일, 빠진 문구는 영어)
-test/e2e.mjs, mock-forge.mjs     세 저장소에서 두 컴퓨터 흉내 테스트 (npm test)
-test/unit.mjs                    터미널 열기 명령 등 단위 테스트 (창을 띄우지 않음)
-```
+<sub>tensei 는 Claude Code 용 독립 오픈소스 프로젝트이며 Anthropic 이 만들거나 보증·지원하지 않습니다. Claude 와 Claude Code 는 Anthropic 의 상표입니다.</sub>
