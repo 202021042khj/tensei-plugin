@@ -1,0 +1,46 @@
+# 단위·e2e 테스트를 세 운영체제와 지원하는 Node 버전에서 돌린다. 테스트는 임시 HOME 과 가짜 저장소(mock forge)만 쓴다.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: test (${{ matrix.os }}, node ${{ matrix.node }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        node: [18, 22]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+      - name: Unit tests
+        run: node test/unit.mjs
+      - name: End-to-end tests
+        run: node test/e2e.mjs
+
+  # plugin.json 과 package.json 의 버전이 어긋나면 Claude Code 가 업데이트를 놓친다.
+  versions:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: plugin.json and package.json versions match
+        run: |
+          a=$(node -p "require('./package.json').version")
+          b=$(node -p "require('./.claude-plugin/plugin.json').version")
+          echo "package.json $a, plugin.json $b"
+          test "$a" = "$b"

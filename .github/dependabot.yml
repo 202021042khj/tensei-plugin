@@ -1,0 +1,7 @@
+# Dependabot 은 버전 태그가 아니라 의존성 업데이트용이다. 플러그인은 npm 의존성이 없어 GitHub Actions 버전만 지켜본다.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
