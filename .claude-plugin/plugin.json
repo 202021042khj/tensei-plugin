@@ -1,6 +1,6 @@
 {
   "name": "tensei",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Back up Claude Code sessions to your own GitHub/GitLab repository or synced folder (encrypted, one commit per interval, default hourly, or upload on demand) and resume them on another computer, with a baton so only one computer continues a session.",
   "license": "MIT"
 }
