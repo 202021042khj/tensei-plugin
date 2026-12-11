@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.3.0](https://github.com/202021042khj/tensei-plugin/compare/tensei-v0.2.0...tensei-v0.3.0) (2026-12-11)
+
+
+### Features
+
+* (docs) redesign README with banner, screenshots and Korean version ([1953969](https://github.com/202021042khj/tensei-plugin/commit/195396914d615cf07408f238ed28a80a91cd55a7))
+* device info, dashboard launch endpoints and clearer connect errors ([0bd6790](https://github.com/202021042khj/tensei-plugin/commit/0bd6790d1424bd542e1934740967681cbc144f0c))
+* device info, dashboard launch endpoints and clearer connect errors ([e860785](https://github.com/202021042khj/tensei-plugin/commit/e860785ebf3805a93c23a8dcceda8bfa3188e49e))
+
+
+### Bug Fixes
+
+* make e2e work paths follow the OS so tests pass on Linux and macOS ([e20a9cd](https://github.com/202021042khj/tensei-plugin/commit/e20a9cdca79ba31417b1ec0e877d99a6b4042da4))
+* make e2e work paths follow the OS so tests pass on Linux and macOS ([cdef797](https://github.com/202021042khj/tensei-plugin/commit/cdef797ac21bca4822a4a92724094fc74a8b3da2))
+
 ## 0.2.0 - 2026-12-09
 
 - The dashboard can change the GitHub/GitLab token. The new token is checked first (who it belongs to, and that it can write to the sessions repository) and saved in `~/.tensei/tokens.json`, readable only by you like the key file; it is then used before environment variables and `gh`/`glab` logins. The dashboard and `tensei status` show only where the token comes from and its last 4 characters
