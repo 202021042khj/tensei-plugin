@@ -225,6 +225,7 @@ In Claude Code:
 | `/tensei` | Opens the dashboard (only when you type it). |
 | `/tensei:list [device]` | Lists another device's sessions; pick a number to resume. Plain words work too. |
 | `/tensei:upload [title]` | Uploads this conversation now, optionally with a title. |
+| `/tensei:stop` | Stops the dashboard and frees its port (or *Stop* in the dashboard). Backups keep running. |
 
 In a terminal:
 
@@ -251,7 +252,7 @@ tensei delete machine <device>            # delete one device's backups
 ```
 .claude-plugin/plugin.json       plugin manifest (version)
 hooks/hooks.json                 Stop, SessionEnd and SessionStart hooks
-skills/                          /tensei, /tensei:list, /tensei:upload
+skills/                          /tensei, /tensei:list, /tensei:upload, /tensei:stop
 bin/tensei.mjs                   CLI and hook entry point
 bin/mcp-server.mjs               MCP server (no dependencies)
 lib/ui-server.mjs, ui/           local dashboard

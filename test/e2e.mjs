@@ -320,7 +320,7 @@ async function scenario(backend) {
   ].map((m) => JSON.stringify(m)).join("\n") + "\n");
   const replies = Object.fromEntries(mcp.trim().split("\n").map((l) => JSON.parse(l)).map((r) => [r.id, r]));
   assert.equal(replies[1].result.serverInfo.name, "tensei");
-  assert.deepEqual(replies[2].result.tools.map((t) => t.name).sort(), ["tensei_list_sessions", "tensei_machines", "tensei_open_dashboard", "tensei_restore_session", "tensei_take_baton", "tensei_upload_session"]);
+  assert.deepEqual(replies[2].result.tools.map((t) => t.name).sort(), ["tensei_list_sessions", "tensei_machines", "tensei_open_dashboard", "tensei_restore_session", "tensei_stop_dashboard", "tensei_take_baton", "tensei_upload_session"]);
   assert.match(replies[3].result.content[0].text, /"sessionId": "s1"/);
   assert.equal(replies[4].result.isError, true);
   ok("MCP 서버");
@@ -854,6 +854,11 @@ async function throttle(backend) {
 
   // /tensei:upload [제목] (MCP 도구 tensei_upload_session): 지금 대화를 바로 올리고 Stop 훅과 같은 한 줄을 돌려준다
   const mcpEnv = at(A, 102, { CLAUDE_PROJECT_DIR: cwdA });
+  // /tensei:stop (MCP 도구 tensei_stop_dashboard): 이 세션에서 켠 대시보드가 없으면 끄지 않고 알려 준다
+  const noDash = await mcpCall(mcpEnv, "tensei_stop_dashboard");
+  assert.equal(noDash.isError, false, noDash.text);
+  assert.equal(noDash.json.stopped, false);
+  assert.ok(noDash.json.note);
   say(in1, "/tensei:upload 직전 턴");
   const c6 = commits();
   const upd = await mcpCall(mcpEnv, "tensei_upload_session", { sessionId: "s1", title: "  로그인\n버그 수정  " });
@@ -965,6 +970,15 @@ async function throttle(backend) {
     await hookAt(900, "stop", in4);
     assert.equal((await call("GET", "/api/sessions?machine=pcA")).body.find((s) => s.sessionId === "s4").pending, true);
     ok("대시보드: 간격 설정(토큰·값 확인)과 지금 올리기 (이 PC의 세션만), 안 올라간 세션 표시");
+
+    // 끄기: 토큰이 있어야 하고, 답한 뒤 서버가 닫혀 포트가 비며 `tensei ui` 프로세스도 끝난다
+    assert.equal((await call("POST", "/api/shutdown", {}, "wrong")).status, 403, "토큰 없이 대시보드를 끔");
+    const exited = new Promise((resolve) => ui.once("exit", (code) => resolve(code)));
+    const sd = await call("POST", "/api/shutdown", {});
+    assert.deepEqual([sd.status, sd.body], [200, { stopped: true }]);
+    assert.equal(await Promise.race([exited, new Promise((r) => setTimeout(() => r("timeout"), 5000))]), 0, "끄기 뒤 tensei ui 가 끝나지 않음");
+    await assert.rejects(fetch(origin + "/ping"), "끄기 뒤에도 포트가 열려 있음");
+    ok("대시보드 끄기: 토큰 확인, 포트를 비우고 tensei ui 종료");
   } finally {
     ui.kill();
   }

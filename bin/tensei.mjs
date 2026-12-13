@@ -604,7 +604,15 @@ async function main() {
       return del(cfg);
     case "ui": {
       const { startUi } = await import("../lib/ui-server.mjs");
-      const ui = await startUi({ port: Number(flag("port")) || 4377, open: !rest.includes("--no-open") });
+      // 대시보드의 '끄기' 버튼으로 서버가 닫히면 이 명령도 끝낸다.
+      const ui = await startUi({
+        port: Number(flag("port")) || 4377,
+        open: !rest.includes("--no-open"),
+        onStop: () => {
+          print(t("cli.ui.stopped"));
+          process.exit(0);
+        },
+      });
       print(t("cli.ui.running", { url: ui.url }));
       return new Promise(() => {}); // 계속 실행
     }
