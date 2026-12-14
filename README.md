@@ -5,7 +5,7 @@
 <p align="center">
   <a href="https://github.com/202021042khj/tensei-plugin/releases"><img src="https://img.shields.io/github/v/release/202021042khj/tensei-plugin?label=release&color=e5322d" alt="Latest release"></a>
   <a href="https://github.com/202021042khj/tensei-plugin/actions/workflows/ci.yml"><img src="https://github.com/202021042khj/tensei-plugin/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
-  <a href="package.json"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT license"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT license"></a>
   <a href="package.json"><img src="https://img.shields.io/badge/node-%E2%89%A518-339933.svg?logo=node.js&logoColor=white" alt="Node 18 or newer"></a>
   <a href=".claude-plugin/plugin.json"><img src="https://img.shields.io/badge/Claude%20Code-plugin-d97757.svg" alt="Claude Code plugin"></a>
   <img src="https://img.shields.io/badge/dependencies-0-success.svg" alt="No dependencies">
@@ -276,7 +276,7 @@ npm test        # unit + end-to-end tests, no network, never touches your real ~
 
 ## 📄 License
 
-[MIT](package.json)
+[MIT](LICENSE)
 
 ---
 
