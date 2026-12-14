@@ -160,6 +160,15 @@ async function scenario(backend) {
   const initArgs = backend === "folder" ? ["--backend", "folder", ...storeArgs] : ["--backend", backend, "--repo", "tensei-sessions"];
   assert.match(await run(A, "init", "--machine", "pcA", ...initArgs), /설정 완료: .*암호화 켜짐/);
   if (backend !== "folder") assert.equal(forge.repos.get("me/tensei-sessions")?.private, true);
+  // Claude Code 를 쓰지 않은 기기 (대화 폴더 없음): '모두 올라가 있다' 가 아니라 Claude Code 대화가 없다고 알린다
+  if (backend === "folder") {
+    const projects = path.join(A.TENSEI_CLAUDE_HOME, "projects");
+    assert.ok(!fs.existsSync(projects));
+    assert.match(await run(A, "upload"), /이 기기에 Claude Code 대화가 없습니다 \(.*projects 폴더가 없음\)/);
+    fs.mkdirSync(projects, { recursive: true });
+    assert.match(await run(A, "upload"), /올릴 것이 없습니다\. 모든 세션이 저장소에 올라가 있습니다/);
+    ok("Claude Code 대화 폴더가 없는 기기: 올릴 것이 없는 까닭을 따로 알림");
+  }
   const linkOut = await run(A, "link");
   assert.ok(!linkOut.includes("--key"), "link 출력에 --key 가 있음");
   const code = codeLine(linkOut);
