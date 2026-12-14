@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.4.0](https://github.com/202021042khj/tensei-plugin/compare/v0.3.0...v0.4.0) (2026-12-14)
+
+
+### Features
+
+* (docs) redesign README with banner, screenshots and Korean version ([1953969](https://github.com/202021042khj/tensei-plugin/commit/195396914d615cf07408f238ed28a80a91cd55a7))
+* device info, dashboard launch endpoints and clearer connect errors ([0bd6790](https://github.com/202021042khj/tensei-plugin/commit/0bd6790d1424bd542e1934740967681cbc144f0c))
+* device info, dashboard launch endpoints and clearer connect errors ([e860785](https://github.com/202021042khj/tensei-plugin/commit/e860785ebf3805a93c23a8dcceda8bfa3188e49e))
+* stop the dashboard from the dashboard or with /tensei:stop ([7881e03](https://github.com/202021042khj/tensei-plugin/commit/7881e03d336a77ee2f08543f115122738d3e38fa))
+* stop the dashboard from the dashboard or with /tensei:stop ([cd788c1](https://github.com/202021042khj/tensei-plugin/commit/cd788c12b718cc450fa1cfd390ef5094b7261ba2))
+
+
+### Bug Fixes
+
+* make e2e work paths follow the OS so tests pass on Linux and macOS ([e20a9cd](https://github.com/202021042khj/tensei-plugin/commit/e20a9cdca79ba31417b1ec0e877d99a6b4042da4))
+* make e2e work paths follow the OS so tests pass on Linux and macOS ([cdef797](https://github.com/202021042khj/tensei-plugin/commit/cdef797ac21bca4822a4a92724094fc74a8b3da2))
+
 ## [0.3.0](https://github.com/202021042khj/tensei-plugin/compare/tensei-v0.2.0...tensei-v0.3.0) (2026-12-11)
 
 
