@@ -48,6 +48,11 @@ const TOOLS = [
     inputSchema: { type: "object", properties: {} },
   },
   {
+    name: "tensei_stop_dashboard",
+    description: "Stop the tensei dashboard this Claude Code session opened, so its local port is freed. The other tensei tools keep working. Call only when the user asks to stop or close the dashboard (/tensei:stop).",
+    inputSchema: { type: "object", properties: {} },
+  },
+  {
     name: "tensei_upload_session",
     description: "Upload this conversation (the current Claude Code session) to the store right now, regardless of the automatic backup interval, and wait until it finishes. It does not upload if the baton is on another computer. Relay the result's one-line message to the user. Call only when the user explicitly asked to upload now (/tensei:upload).",
     inputSchema: {
@@ -110,12 +115,20 @@ async function call(name, args) {
       // MCP 서버가 살아 있는 동안(이 Claude Code 세션 동안) 대시보드도 켜 둔다.
       if (!dashboard) {
         const { startUi } = await import("../lib/ui-server.mjs");
-        dashboard = await startUi({ open: true });
+        // 대시보드의 '끄기' 버튼으로 닫히면 잊어서, 다음 열기 때 새로 띄운다.
+        dashboard = await startUi({ open: true, onStop: () => { dashboard = null; } });
       } else {
         const { openInBrowser } = await import("../lib/ui-server.mjs");
         openInBrowser(dashboard.url);
       }
       return { opened: true, note: t("mcp.dashboardOpened") };
+    }
+    case "tensei_stop_dashboard": {
+      // 이 MCP 서버가 띄운 대시보드만 끈다. MCP 서버(다른 tensei 도구)는 그대로다.
+      if (!dashboard) return { stopped: false, note: t("mcp.dashboardNotRunning") };
+      await dashboard.close();
+      dashboard = null;
+      return { stopped: true, note: t("mcp.dashboardStopped") };
     }
     default:
       throw new Error(t("mcp.unknownTool", { name }));

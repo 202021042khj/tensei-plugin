@@ -225,6 +225,7 @@ Claude Code 에서:
 | `/tensei` | 대시보드를 엽니다 (입력했을 때만). |
 | `/tensei:list [기기]` | 다른 기기의 세션 목록을 보여 주고, 번호를 고르면 이어받습니다. 말로 해도 됩니다. |
 | `/tensei:upload [제목]` | 지금 이 대화를 바로 올립니다. 제목을 붙일 수 있습니다. |
+| `/tensei:stop` | 대시보드를 끄고 포트를 비웁니다(대시보드의 *끄기* 도 같음). 백업은 계속됩니다. |
 
 터미널에서:
 
@@ -251,7 +252,7 @@ tensei delete machine <기기>               # 기기 하나의 백업 모두 �
 ```
 .claude-plugin/plugin.json       플러그인 정보 (version)
 hooks/hooks.json                 Stop, SessionEnd, SessionStart 훅
-skills/                          /tensei, /tensei:list, /tensei:upload
+skills/                          /tensei, /tensei:list, /tensei:upload, /tensei:stop
 bin/tensei.mjs                   CLI 와 훅 진입점
 bin/mcp-server.mjs               MCP 서버 (의존성 없음)
 lib/ui-server.mjs, ui/           로컬 대시보드
