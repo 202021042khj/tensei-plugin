@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.4.1](https://github.com/202021042khj/tensei-plugin/compare/v0.4.0...v0.4.1) (2026-12-14)
+
+
+### Bug Fixes
+
+* say when a device has no Claude Code conversations instead of 'a… ([8f70e41](https://github.com/202021042khj/tensei-plugin/commit/8f70e413f0c91bf6bb8a54961ada4637f24ca75c))
+* say when a device has no Claude Code conversations instead of 'all uploaded' ([172c4ee](https://github.com/202021042khj/tensei-plugin/commit/172c4ee88c85cec6f67fc4c19a50d84b1cc7feda))
+
 ## [0.4.0](https://github.com/202021042khj/tensei-plugin/compare/v0.3.0...v0.4.0) (2026-12-14)
 
 
