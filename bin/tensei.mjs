@@ -28,6 +28,8 @@
 //   tensei ui [--port 4377] [--no-open]   이 PC에서만 열리는 대시보드
 //   tensei hook stop|session-start|session-end    (훅 전용: stdin 으로 훅 입력 JSON 을 받는다)
 
+import path from "node:path";
+
 import * as core from "../lib/core.mjs";
 import { describe, t, useLang } from "../lib/i18n.mjs";
 
@@ -466,7 +468,7 @@ async function upload(cfg) {
       }
     },
   });
-  if (r.nothing) print(t("cli.upload.nothing"));
+  if (r.nothing) print(r.noClaude ? t("cli.upload.noClaude", { dir: path.join(cfg.claudeHome, "projects") }) : t("cli.upload.nothing"));
 }
 
 // 자동 백업 간격과 메시지 언어 보기·바꾸기. 언어는 저장소를 설정하기 전에도 바꿀 수 있다.
