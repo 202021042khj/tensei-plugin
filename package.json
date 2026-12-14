@@ -1,6 +1,6 @@
 {
   "name": "tensei",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Resume Claude Code sessions across your own computers: encrypted periodic backup (one commit per interval) to your own GitHub/GitLab repository or synced folder, plus a baton.",
   "type": "module",
   "bin": {
