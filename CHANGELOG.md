@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.7.0](https://github.com/202021042khj/tensei-plugin/compare/v0.6.0...v0.7.0) (2026-12-15)
+
+
+### Features
+
+* slim transcripts before upload ([cc36852](https://github.com/202021042khj/tensei-plugin/commit/cc36852d6dd884e1fdaaff204621d44edf6dbe8d))
+* slim transcripts before upload ([7c37d3f](https://github.com/202021042khj/tensei-plugin/commit/7c37d3f3f01bc194f35a6f9dea88af562d76169c))
+
+
+### Bug Fixes
+
+* (test) make the deletion record plaintext check robust ([3688791](https://github.com/202021042khj/tensei-plugin/commit/3688791ba1f3faf6505a04eed3a3c8a1908f08bf))
+
 ## [0.6.0](https://github.com/202021042khj/tensei-plugin/compare/v0.5.0...v0.6.0) (2026-12-15)
 
 
