@@ -71,7 +71,8 @@ describe("지우기", () => {
         // 삭제 기록: 암호문만 (PC 이름·세션 ID 가 평문으로 없음)
         const dbuf = raw.files().get("deleted.json.enc");
         assert.ok(dbuf && !raw.files().has("deleted.json"));
-        assert.ok(!dbuf.includes(Buffer.from("pcA")) && !dbuf.includes(Buffer.from("d1")), "삭제 기록에 평문 이름");
+        // 평문 JSON 이면 이름이 따옴표째 들어 있다. 따옴표 없이 "d1"(2바이트)만 찾으면 암호문 안에서 우연히 걸릴 수 있다 (수백 번에 한 번).
+        assert.ok(!dbuf.includes(Buffer.from('"pcA"')) && !dbuf.includes(Buffer.from('"d1"')), "삭제 기록에 평문 이름");
         assert.ok(tomb().sessions.pcA.d1);
         ok("다른 PC의 세션 지우기: 조각·찌꺼기·인덱스·바통(암호문+자리표시)을 커밋 하나로, 나머지는 그대로, 삭제 기록은 암호문, 대화 기록 파일은 그대로");
 
