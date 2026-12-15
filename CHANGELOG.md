@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.5.0](https://github.com/202021042khj/tensei-plugin/compare/v0.4.1...v0.5.0) (2026-12-15)
+
+
+### ⚠ BREAKING CHANGES
+
+* sessions uploaded in the new packed format cannot be read by tensei 0.4 or older. Update tensei on every computer.
+
+### Features
+
+* pack large sessions, split commits, exclude sessions, show store size and compact history ([9022f58](https://github.com/202021042khj/tensei-plugin/commit/9022f5880e20b8e5d9432723dc9c369e5e417698))
+
+
+### Bug Fixes
+
+* show folder store size without an empty recommended limit / spli… ([4675e59](https://github.com/202021042khj/tensei-plugin/commit/4675e59ab55026360607e6e49df531aed46eec65))
+* show folder store size without an empty recommended limit / split unit and e2e tests into node:test files with shared helpers and a runner ([645383e](https://github.com/202021042khj/tensei-plugin/commit/645383ead6da6f9f5b8673a20fa666e8c520b937))
+
 ## [0.4.1](https://github.com/202021042khj/tensei-plugin/compare/v0.4.0...v0.4.1) (2026-12-14)
 
 
