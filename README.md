@@ -261,7 +261,8 @@ lib/uploader.mjs, lib/upload/    queue, background upload, interval, hooks, manu
 lib/stores.mjs, lib/stores/      store adapters: folder / github / gitlab, tokens
 lib/local.mjs, lib/errors.mjs    local files, locks and logs; error codes
 lib/i18n.mjs, lib/messages/      message language and strings (en, ko)
-test/                            unit and end-to-end tests (mock GitHub/GitLab, temp HOME)
+test/unit/, test/e2e/            node:test files, one per area (mock GitHub/GitLab, temp HOME); helpers in test/helpers/
+scripts/run-tests.mjs            test runner: runs each test file in its own process
 ```
 </details>
 
@@ -270,9 +271,15 @@ test/                            unit and end-to-end tests (mock GitHub/GitLab, 
 Issues and pull requests are welcome.
 
 ```bash
-npm test        # unit + end-to-end tests, no network, never touches your real ~/.tensei
+npm test                 # unit + end-to-end tests, no network, never touches your real ~/.tensei
+npm run test:unit        # unit tests only
+npm run test:e2e         # end-to-end tests only
+npm test -- rename       # only test files whose path contains "rename"
+node --test test/e2e/rename.test.mjs  # one file directly
 npm run typecheck  # JSDoc type check (tsc, checkJs); run npm install first for the dev-only TypeScript
 ```
+
+Each test file runs in its own process, so a failing file does not stop the others; the run ends with a list of passed and failed files. `TENSEI_TEST_JOBS` sets how many end-to-end files run at once. See [test/README.md](test/README.md) for how the tests are laid out.
 
 `main` is protected: open a pull request from a branch. Write commit messages (or squash-merge PR titles) as [Conventional Commits](https://www.conventionalcommits.org/): `feat: …`, `fix: …`, `feat!: …` for breaking changes. [release-please](https://github.com/googleapis/release-please) turns them into a release PR that bumps both version files and writes the release notes; merging it tags the release. Don't edit `CHANGELOG.md` or the versions by hand.
 

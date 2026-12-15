@@ -7,7 +7,9 @@
     "tensei": "bin/tensei.mjs"
   },
   "scripts": {
-    "test": "node test/unit.mjs && node test/e2e.mjs",
+    "test": "node scripts/run-tests.mjs",
+    "test:unit": "node scripts/run-tests.mjs --unit",
+    "test:e2e": "node scripts/run-tests.mjs --e2e",
     "typecheck": "tsc -p jsconfig.json"
   },
   "engines": {
