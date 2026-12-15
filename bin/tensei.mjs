@@ -9,7 +9,7 @@
 //   tensei rekey [--yes]              암호화 키 교체 (모든 PC의 기록을 새 키로 다시 암호화)
 //   tensei status
 //   tensei machines
-//   tensei list [machine]
+//   tensei list [machine] [--all]    (--all: 다른 PC로 넘어가 그쪽에 사본이 있는 세션도 보여 주기)
 //   tensei pull <machine> <sessionId> [--cwd <경로>]
 //   tensei take <sessionId>
 //   tensei upload [sessionId | --session <id>] [--title <제목>] [--transcript <파일>] [--cwd <경로>]
@@ -558,11 +558,21 @@ async function main() {
       return statusCmd(cfg);
     case "machines":
       return print(await core.listMachines(cfg));
-    case "list":
-      for (const s of await core.listSessions(cfg, pos[0] ?? cfg.machine)) {
-        print(`${localTime(s.updatedAt)}  ${s.sessionId}  [${s.holder}]  ${core.shownTitle(s)}  ${t("cli.list.messages", { n: s.messages })}  ${s.cwd}`);
+    case "list": {
+      // 다른 PC로 넘어가 그쪽에 사본이 있는 세션(movedTo)은 숨기고 한 줄로 알린다. --all 이면 함께 보여 준다.
+      // --all 은 값을 받지 않는 표시라서, 그 뒤의 PC 이름(tensei list --all pcA)도 위치 인자로 본다.
+      const machine = rest.find((a) => !a.startsWith("--")) ?? cfg.machine;
+      const all = rest.includes("--all");
+      // 숨길 세션을 빼고도 20개를 보여 주도록 넉넉히 받는다.
+      const list = await core.listSessions(cfg, machine, { limit: 50 });
+      const { shown, moved, holders } = core.splitMoved(list);
+      for (const s of (all ? list : shown).slice(0, 20)) {
+        const tag = s.movedTo ? `  ${t("cli.list.movedTo", { holder: s.movedTo })}` : s.from ? `  ${t("cli.list.from", { from: s.from })}` : "";
+        print(`${localTime(s.updatedAt)}  ${s.sessionId}  [${s.holder}]  ${core.shownTitle(s)}  ${t("cli.list.messages", { n: s.messages })}  ${s.cwd}${tag}`);
       }
+      if (moved.length && !all) print(t("cli.list.movedHidden", { n: moved.length, holders: holders.join(", "), machine }));
       return;
+    }
     case "pull": {
       const r = await core.restore(cfg, { machine: pos[0], sessionId: pos[1], targetCwd: flag("cwd") });
       // 원래 PC의 마지막 몇 턴은 아직 올라오지 않았을 수 있다. 얼마나 된 백업인지 알린다.

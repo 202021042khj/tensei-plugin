@@ -380,7 +380,8 @@ describe("기본 흐름: 설정·연결, 턴 백업, 이어받기·바통, MCP, 
         assert.equal(raw.snapshot(), beforeFail, "실패한 키 교체가 저장소를 바꿈");
         assert.equal(fs.readFileSync(keyFile, "utf8"), key);
         assert.ok(!fs.existsSync(path.join(T, "A", ".tensei", "key.pending")));
-        assert.match(await run(B, "list", "pcA"), /s1/);
+        // s1 은 pcB 로 넘어가 pcB 가 올렸으므로 pcA 의 목록에서는 숨는다 (--all 이면 보인다)
+        assert.match(await run(B, "list", "pcA", "--all"), /s1/);
         raw.remove("machines/pcX/index.json.enc");
         ok("키 교체가 도중에 실패하면 저장소·키 모두 그대로");
 
@@ -420,7 +421,8 @@ describe("기본 흐름: 설정·연결, 턴 백업, 이어받기·바통, MCP, 
           assert.ok(k.endsWith(".enc") && !v.includes(Buffer.from("히어로")), `${k} 에 평문`);
         }
         assert.deepEqual([...files.keys()].filter((k) => k.startsWith(`${marker2.root}/batons/`)).sort(), ["s0", "s1", "s2"].map((id) => `${marker2.root}/batons/${id}.json.enc`));
-        assert.match(await run(A, "list", "pcA"), /s1 {2}\[pcB\]/);
+        // s1 은 pcB 가 올린 사본이 있어 pcA 의 목록에서는 숨는다. --all 로 바통(새 키로 옮긴 것)을 확인한다.
+        assert.match(await run(A, "list", "pcA", "--all"), /s1 {2}\[pcB\].*→ pcB/);
         assert.match(await run(A, "list", "pcB"), /s2 {2}\[pcB\] {2}pcB 의 새 세션/);
         ok("rekey: 모든 PC의 기록·바통을 새 키로 새 위치에 옮기고, 충돌 사본까지 예전 위치는 비움, 새 연결 코드 출력");
         if (backend !== "folder") ok("rekey: 파일을 커밋 몇 개로 묶어 쓰고, 요청 한도에 걸리면 기다렸다 이어 감, 목록 개수 제한에 기대지 않음");
