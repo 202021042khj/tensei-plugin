@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.6.0](https://github.com/202021042khj/tensei-plugin/compare/v0.5.0...v0.6.0) (2026-12-15)
+
+
+### Features
+
+* list a taken-over session only under the device that holds its … ([470321a](https://github.com/202021042khj/tensei-plugin/commit/470321a1499c5b3758a5b5261995bd0282f93351))
+* list a taken-over session only under the device that holds its baton ([19983e6](https://github.com/202021042khj/tensei-plugin/commit/19983e6f9951aea51f134128e64f2b2a2657dc42))
+
 ## [0.5.0](https://github.com/202021042khj/tensei-plugin/compare/v0.4.1...v0.5.0) (2026-12-15)
 
 
