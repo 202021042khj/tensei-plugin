@@ -8,7 +8,12 @@ import { ERROR_PAGE_CSP, deleteRequest, errorBody, errorPage, pageHeaders, pickL
 import os from "node:os";
 import path from "node:path";
 import { PREVIEW_TURNS, backup, cleanDevice, thisDevice, cleanRenames, cleanSettings, cleanTitle, cleanTomb, getMachineSettings, intervalLabel, listMachines, loadConfig, parseConnectCode, parseInterval, previewLocalFile, previewTurns, rekey, resolveTitle, resumeCommand, saveInterval, setMachineSettings, setup, shownTitle, timeAgo, transcriptTitle, renameMachine, deleteMachine, deleteSession, listSessions, restore, getBaton, followRename, loadState } from "../lib/core.mjs";
-import { WORKER_LOCK, acquireLock, isStoreName } from "../lib/local.mjs";
+import { WORKER_LOCK, acquireLock, cleanLockInfo, isStoreName, lockHolder } from "../lib/local.mjs";
+import { cleanConfigFile } from "../lib/core/config.mjs";
+import { cleanProgress, cleanState, cleanUploadState } from "../lib/core/state.mjs";
+import { cleanSchedule, cleanScheduleEntry } from "../lib/upload/schedule.mjs";
+import { cleanQueueEntry } from "../lib/upload/queue.mjs";
+import { cleanTokens } from "../lib/stores/tokens.mjs";
 import { accountFrom, accountInfo, changeToken, checkHost, folderStore, safeUrl, tokenSource } from "../lib/stores.mjs";
 import { startMockForge } from "./mock-forge.mjs";
 import { MESSAGES, describe, normalizeLang, recentPrompts, resolveLang, setLang, t, textLang } from "../lib/i18n.mjs";
@@ -1036,6 +1041,7 @@ ok("저장소 바꾸기: 같은 이름·새 키(예전 키 남김)·예전 저�
       return f;
     };
     // 저장소 안의 파일 (경로 → 내용)
+    /** @type {(dir?: string) => Map<string, any>} */
     const files = (dir = S) => new Map(fs.readdirSync(dir, { recursive: true }).map((f) => f.replaceAll("\\", "/")).filter((f) => fs.statSync(path.join(dir, f)).isFile()).map((f) => [f, fs.readFileSync(path.join(dir, f))]));
     const snap = (dir) => JSON.stringify([...files(dir)].map(([k, v]) => [k, crypto.createHash("sha256").update(v).digest("hex")]).sort());
     const under = (p, dir) => [...files(dir).keys()].filter((k) => k.startsWith(p));
@@ -1159,7 +1165,7 @@ ok("저장소 바꾸기: 같은 이름·새 키(예전 키 남김)·예전 저�
     const renameElsewhere = (machine, to) =>
       execFileSync(process.execPath, ["--input-type=module", "-e", "import { renameMachine, loadConfig } from " + JSON.stringify(new URL("../lib/core.mjs", import.meta.url).href) + "; await renameMachine(loadConfig(), { machine: " + JSON.stringify(machine) + ", to: " + JSON.stringify(to) + " });"], { env: process.env, stdio: "pipe" });
     const bigLine = (n) => JSON.stringify({ type: "assistant", message: { role: "assistant", content: [{ type: "text", text: crypto.randomBytes(n).toString("base64") }] } }) + "\n";
-    for (const [m, to, first] of [["pcK", "pcL", false], ["pcW", "pcX", true]]) {
+    for (const [m, to, first] of /** @type {[string, string, boolean][]} */ ([["pcK", "pcL", false], ["pcW", "pcX", true]])) {
       const id = m.toLowerCase() + "1";
       const tr = proj(id, m + " 의 세션");
       const pc = cfgOf(m);
@@ -1341,7 +1347,7 @@ ok("저장소 바꾸기: 같은 이름·새 키(예전 키 남김)·예전 저�
     assert.equal(to.params.detail, "timeout");
     const closed = await new Promise((res) => {
       const srv = require_net().createServer().listen(0, "127.0.0.1", () => {
-        const { port } = srv.address();
+        const { port } = /** @type {import("node:net").AddressInfo} */ (srv.address());
         srv.close(() => res(port));
       });
     });
@@ -1494,6 +1500,119 @@ ok("저장소 바꾸기: 같은 이름·새 키(예전 키 남김)·예전 저�
 }
 ok("연결 예외 처리: gh/glab 설치 안 됨·로그인 안 됨 구분, GITLAB_HOST, 인증서·주소 안내, 토큰 출처, 그룹 프로젝트, 쓰기 확인, ~ 경로, 폴더(파일·끊긴 드라이브·잠김·빈 폴더 연결·관계없는 파일·표식 되돌리기)");
 
+// ---------- ~/.tensei 의 로컬 JSON 파일: 사람이 고쳤거나 쓰다 끊긴 파일도 형식을 확인하고 안전한 기본값으로 ----------
+{
+  const garbage = [null, undefined, 0, 7, "x", "", true, [], [1, 2], () => 1];
+  // 잠금 파일 { pid, at }
+  for (const g of garbage) assert.equal(cleanLockInfo(g), null);
+  assert.deepEqual(cleanLockInfo({ pid: 123, at: 5 }), { pid: 123, at: 5 });
+  assert.deepEqual(cleanLockInfo({ pid: "123", at: "어제" }), { pid: null });
+  assert.deepEqual(cleanLockInfo({ pid: -1 }), { pid: null });
+  assert.deepEqual(cleanLockInfo({ pid: 1.5, at: Infinity }), { pid: null });
+  ok("잠금 파일: 객체가 아니면 null(쓰다 만 잠금), pid 는 양의 정수만, at 은 숫자만");
+
+  // config.json
+  for (const g of garbage) assert.deepEqual(cleanConfigFile(g), {});
+  const goodCfg = { machine: "pcA", backend: "github", repo: "me/sessions", host: "git.example.com", store: "/s", interval: 120, intervalAt: "2026-12-11T00:00:00.000Z", lang: "ko" };
+  assert.deepEqual(cleanConfigFile(goodCfg), goodCfg);
+  assert.deepEqual(cleanConfigFile({ machine: "../evil", backend: 1, store: ["/x"], repo: "", host: {}, interval: 7, intervalAt: "2026-12-11T00:00:00.000Z", lang: "fr" }), {});
+  for (const m of ["a/b", "a\\b", "..", ".", "__proto__", "a b", 3]) assert.equal(cleanConfigFile({ machine: m }).machine, undefined, String(m));
+  assert.deepEqual(cleanConfigFile({ interval: 60, intervalAt: "어제" }), { interval: 60 }, "형식이 틀린 시각만 뺀다");
+  assert.deepEqual(cleanConfigFile({ lang: "Korean" }), { lang: "ko" });
+  ok("config.json: 형식이 틀린 값은 빼고(컴퓨터 이름은 isStoreName 만), 간격·시각·언어는 loadConfig 와 같은 규칙");
+
+  // state.json
+  for (const g of garbage) assert.deepEqual(cleanState(g), {});
+  const rec = { bytes: 10, mtimeMs: 1.5, hashes: ["a", "b"], packed: 0, root: "k/1", fmt: "brp" };
+  const st = cleanState(JSON.parse(JSON.stringify({ "keyok:x": "id:fp", "a:b:pc:s1": rec, "a:b:pc:s2": { deleted: true, at: "2026-12-11T00:00:00.000Z" }, n: 5, arr: [1], nul: null })));
+  assert.deepEqual(st, { "keyok:x": "id:fp", "a:b:pc:s1": rec, "a:b:pc:s2": { deleted: true, at: "2026-12-11T00:00:00.000Z" } });
+  const polluted = cleanState(JSON.parse('{"__proto__": {"bytes": 1, "mtimeMs": 1}, "k": "v"}'));
+  assert.equal(Object.getPrototypeOf(polluted), Object.prototype, "__proto__ 키로 프로토타입이 바뀜");
+  assert.deepEqual(Object.keys(polluted), ["k"]);
+  for (const g of garbage) assert.equal(cleanUploadState(g), null);
+  assert.equal(cleanUploadState({ bytes: "10", mtimeMs: 1 }), null, "크기가 문자열");
+  assert.equal(cleanUploadState({ bytes: 10 }), null, "시각 없음");
+  assert.equal(cleanUploadState({ bytes: 10, mtimeMs: 1, hashes: "abc" }), null, "해시가 문자열이면 믿지 않는다");
+  assert.equal(cleanUploadState({ bytes: 10, mtimeMs: 1, hashes: { 0: "a" } }), null, "해시가 배열이 아니면 믿지 않는다");
+  assert.equal(cleanUploadState({ bytes: 10, mtimeMs: 1, hashes: ["a", 2] }), null);
+  assert.equal(cleanUploadState({ bytes: 10, mtimeMs: 1, root: 5 }), null, "위치가 문자열이 아니면 믿지 않는다");
+  assert.deepEqual(cleanUploadState({ bytes: 10, mtimeMs: 1, packed: -1, fmt: {}, extra: 1 }), { bytes: 10, mtimeMs: 1 });
+  assert.deepEqual(cleanUploadState({ deleted: 1, at: 3 }), { deleted: true });
+  ok("state.json: 객체가 아니면 빈 상태, 문자열·세션 기록만 남기고, 해시·위치가 틀린 기록은 통째로 버림(처음부터 다시), __proto__ 는 뺀다");
+
+  // uploads/<세션 키 해시>.json (진행 상황)
+  for (const g of garbage) assert.equal(cleanProgress(g), null);
+  const prog = {
+    root: "k/1",
+    fmt: "brp",
+    kind: "github",
+    landed: { p0: { h: "h0", blob: "b0" }, s3: { h: "h3" } },
+    running: { done: 1, total: 4, at: 100, pid: 42 },
+    last: { id: "1-2", status: "uploaded", at: 1, bytes: 2, mtimeMs: 3, reqAt: 4, label: "github.com/me/s", messages: 9, written: 2, msg: { key: "help.sessionDeleted", params: {} } },
+    doneFor: { bytes: 2, mtimeMs: 3, reqAt: 4 },
+    reviveOf: "2026-12-11T00:00:00.000Z",
+  };
+  assert.deepEqual(cleanProgress(JSON.parse(JSON.stringify(prog))), prog);
+  assert.deepEqual(cleanProgress({ running: null }), { running: null });
+  const badProg = cleanProgress({
+    root: 1,
+    fmt: [],
+    kind: 2,
+    landed: { p0: { h: 1 }, "../x": { h: "h" }, s1: "h", p2: { h: "h2", blob: 5 }, __proto__x: { h: "h" } },
+    running: { done: "1", total: 4, at: 1, pid: 42 },
+    last: { id: 5, status: "uploaded" },
+    doneFor: { bytes: "2", mtimeMs: 3, reqAt: 4 },
+    reviveOf: 3,
+  });
+  assert.deepEqual(badProg, { landed: { p2: { h: "h2" } }, running: null });
+  assert.equal(cleanProgress({ landed: [] }).landed, undefined);
+  assert.deepEqual(cleanProgress({ last: { id: "1", status: "error", message: 3, msg: { key: 1 }, holder: "pcB", messages: "9" } }).last, { id: "1", status: "error", holder: "pcB" });
+  ok("진행 상황: 객체가 아니면 null, 조각 번호·해시가 맞는 것만, running·doneFor 는 숫자일 때만, 알릴 결과(last)는 id·status 가 있을 때만");
+
+  // schedule.json
+  for (const g of garbage) assert.deepEqual(cleanSchedule(g), {});
+  assert.deepEqual(cleanSchedule({ "github:a": { lastAutoAt: 1, lastCommitAt: 2, backoffUntil: 3 }, "folder:b": "x", "gitlab:c": { lastAutoAt: "1", backoffUntil: NaN, other: 1 } }), { "github:a": { lastAutoAt: 1, lastCommitAt: 2, backoffUntil: 3 }, "gitlab:c": {} });
+  assert.equal(Object.getPrototypeOf(cleanSchedule(JSON.parse('{"__proto__": {"lastAutoAt": 1}}'))), Object.prototype);
+  for (const g of garbage) assert.deepEqual(cleanScheduleEntry(g), {});
+  ok("schedule.json: 객체가 아니면 빈 일정, 시각은 숫자만 (없으면 '아직 없음')");
+
+  // queue/<세션 ID>.json
+  for (const g of garbage) assert.equal(cleanQueueEntry(g), null);
+  const q = { sessionId: "s1", transcriptPath: "/t/s1.jsonl", cwd: "/w", at: 5, want: "manual", title: "제목", revive: true };
+  assert.deepEqual(cleanQueueEntry({ ...q }), q);
+  assert.deepEqual(cleanQueueEntry({ ...q }, "s1"), q);
+  assert.equal(cleanQueueEntry({ ...q }, "s2"), null, "파일 이름과 세션 ID 가 다름");
+  for (const id of ["../x", "a/b", "a\\b", "..", "__proto__", "", 5, null]) assert.equal(cleanQueueEntry({ ...q, sessionId: id }), null, String(id));
+  assert.equal(cleanQueueEntry({ ...q, transcriptPath: 3 }), null);
+  assert.equal(cleanQueueEntry({ ...q, transcriptPath: "" }), null);
+  assert.deepEqual(cleanQueueEntry({ sessionId: "s1", transcriptPath: "/t", cwd: 3, at: "now", want: "rm -rf", title: 7, revive: "yes" }), { sessionId: "s1", transcriptPath: "/t", cwd: null, at: 0 });
+  ok("대기열 항목: 세션 ID 는 경로 탈출이 안 되는 이름만(파일 이름과 같아야), 대화 기록 경로가 없으면 버림, want 는 manual·resume 만");
+
+  // tokens.json
+  for (const g of garbage) assert.deepEqual(cleanTokens(g), {});
+  assert.deepEqual(cleanTokens({ github: { token: "ghp_12345678", savedAt: "t" }, "gitlab:gitlab.com": { token: "short" }, "gitlab:x": { token: "bad token\n123" }, other: "x", n: { token: 12345678, savedAt: 1 } }), { github: { token: "ghp_12345678", savedAt: "t" } });
+  assert.equal(Object.getPrototypeOf(cleanTokens(JSON.parse('{"__proto__": {"token": "ghp_12345678"}}'))), Object.prototype);
+  ok("tokens.json: 객체가 아니면 빈 목록, 형식에 맞는 토큰만 (savedAt 은 문자열만)");
+
+  // 깨진 파일이 실제로 놓여 있어도 읽는 쪽이 멈추지 않는다
+  const H = process.env.TENSEI_HOME;
+  fs.mkdirSync(path.join(H, "locks"), { recursive: true });
+  const files = ["config.json", "state.json", "schedule.json", "tokens.json", path.join("locks", "unit-garbage.lock")];
+  try {
+    for (const body of ["null", "5", '"x"', "[1,2]", "{\"machine\": \"../evil\", \"backend\": 3}", "{"]) {
+      for (const f of files) fs.writeFileSync(path.join(H, f), body);
+      const cfg = loadConfig();
+      assert.ok(isStoreName(cfg.machine) || cfg.machine === os.hostname(), "컴퓨터 이름");
+      assert.notEqual(cfg.machine, "../evil");
+      assert.deepEqual(loadState(), body.startsWith("{\"") ? { machine: "../evil" } : {}, "문자열 값만 남는다");
+      assert.equal(typeof lockHolder("unit-garbage"), "object");
+    }
+  } finally {
+    for (const f of files) fs.rmSync(path.join(H, f), { force: true });
+  }
+  ok("깨진 config.json·state.json·잠금 파일이 놓여 있어도 loadConfig·loadState·lockHolder 가 멈추지 않음");
+}
+
 // CLI: 터미널이 아니면(훅·MCP·CI) 토큰을 묻지 않고 설치·로그인 안내로 끝낸다
 {
   const T = fs.mkdtempSync(path.join(os.tmpdir(), "tensei-unit-cli-"));
@@ -1514,5 +1633,245 @@ ok("연결 예외 처리: gh/glab 설치 안 됨·로그인 안 됨 구분, GITL
   }
 }
 ok("CLI: 터미널이 아니면 토큰을 묻지 않고 gh 설치·로그인 안내로 끝냄");
+
+// ---------- 설정은 불러올 때가 아니라 부를 때 읽는다 (lib/env.mjs) ----------
+// 한 프로세스 안에서 TENSEI_HOME 과 기준값 환경 변수를 바꿔 가며, 다음 호출부터 바로 따르는지 확인한다.
+// 임시 폴더에서만. 끝나면 환경 변수를 되돌린다.
+{
+  const E = await import("../lib/env.mjs");
+  const core = await import("../lib/core.mjs");
+  const L = await import("../lib/local.mjs");
+  const Q = await import("../lib/upload/queue.mjs");
+  const { commitWait, clockLabel } = await import("../lib/upload/schedule.mjs");
+  const { largeSessions } = await import("../lib/upload/manual.mjs");
+  const { gitlabStore } = await import("../lib/stores.mjs");
+  const envKeys = ["TENSEI_HOME", "TENSEI_MACHINE", "TENSEI_KEY", "TENSEI_BACKEND", "TENSEI_STORE", "TENSEI_REPO", "TENSEI_CLAUDE_HOME", "TENSEI_LARGE_BYTES", "TENSEI_BATCH_BYTES", "TENSEI_COMMIT_FILES", "TENSEI_HOOK_WAIT_MS", "TENSEI_MIN_COMMIT_GAP_MS", "TENSEI_DEFERRED_POLL_MS", "TENSEI_CLOCK_OFFSET_MS", "TENSEI_GITHUB_API", "TENSEI_GITLAB_API", "TENSEI_GITLAB_TOKEN", "GITLAB_TOKEN", "GITLAB_HOST"];
+  const saved = Object.fromEntries(envKeys.map((k) => [k, process.env[k]]));
+  const H0 = process.env.TENSEI_HOME;
+  const T = fs.mkdtempSync(path.join(os.tmpdir(), "tensei-unit-env-"));
+  const A = path.join(T, "homeA"), B = path.join(T, "homeB");
+  let lock = null, forge = null;
+  try {
+    for (const k of envKeys) if (k !== "TENSEI_HOME") delete process.env[k];
+    for (const [h, m] of [[A, "pcEnvA"], [B, "pcEnvB"]]) {
+      fs.mkdirSync(h, { recursive: true });
+      fs.writeFileSync(path.join(h, "config.json"), JSON.stringify({ machine: m }));
+    }
+
+    // 1. TENSEI_HOME: 설정·로그·잠금·대기열·뺀 세션 목록이 바꾼 폴더를 바로 따른다
+    process.env.TENSEI_HOME = A;
+    assert.equal(E.tenseiHome(), A);
+    assert.equal(core.configPath(), path.join(A, "config.json"));
+    assert.equal(core.CONFIG_PATH, path.join(H0, "config.json"), "예전 이름 CONFIG_PATH 는 불러올 때의 값 그대로");
+    assert.equal(core.loadConfig().machine, "pcEnvA");
+    L.log("unit-env A");
+    lock = await L.acquireLock("unit-env");
+    assert.ok(lock, "잠금을 못 잡음");
+    assert.ok(L.lockHolder("unit-env"));
+    Q.enqueue({ sessionId: "s-env", transcriptPath: path.join(T, "none.jsonl"), cwd: null });
+    assert.deepEqual(Q.queued(), ["s-env.json"]);
+    core.setExcluded("s-excl", true);
+    assert.ok(core.isExcluded("s-excl"));
+
+    process.env.TENSEI_HOME = B;
+    assert.equal(core.configPath(), path.join(B, "config.json"));
+    assert.equal(core.loadConfig().machine, "pcEnvB");
+    assert.equal(L.lockHolder("unit-env"), null, "다른 HOME 의 잠금을 봄");
+    assert.deepEqual(Q.queued(), [], "다른 HOME 의 대기열을 봄");
+    assert.ok(!core.isExcluded("s-excl"), "다른 HOME 의 뺀 세션 목록을 봄");
+    L.log("unit-env B");
+    assert.match(fs.readFileSync(path.join(A, "logs", "upload.log"), "utf8"), /unit-env A/);
+    assert.match(fs.readFileSync(path.join(B, "logs", "upload.log"), "utf8"), /unit-env B/);
+    assert.ok(!/unit-env B/.test(fs.readFileSync(path.join(A, "logs", "upload.log"), "utf8")), "바꾸기 전 HOME 에 로그를 씀");
+    assert.ok(fs.existsSync(path.join(A, "locks", "unit-env.lock")) && !fs.existsSync(path.join(B, "locks")));
+
+    // 잠금은 잡을 때의 파일을 놓는다 (그 사이 HOME 이 바뀌어도)
+    lock.release();
+    lock = null;
+    assert.ok(!fs.existsSync(path.join(A, "locks", "unit-env.lock")), "잡은 잠금을 놓지 않음");
+    process.env.TENSEI_HOME = A;
+    assert.deepEqual(Q.queued(), ["s-env.json"]);
+    assert.ok(core.isExcluded("s-excl"));
+    ok("TENSEI_HOME 을 한 프로세스 안에서 바꾸면 설정·로그·잠금·대기열·뺀 세션 목록이 다음 호출부터 바로 따름 (CONFIG_PATH 는 예전 값)");
+
+    // 2. 기준값: 부를 때마다 읽고, 예전 규칙(|| 와 ??)과 기본값을 그대로 지킨다
+    assert.equal(E.hookWaitMs(), 1500);
+    process.env.TENSEI_HOOK_WAIT_MS = "0";
+    assert.equal(E.hookWaitMs(), 0, "0 도 그대로 써야 함 (??)");
+    process.env.TENSEI_HOOK_WAIT_MS = "200";
+    assert.equal(E.hookWaitMs(), 200);
+    assert.equal(E.deferredPollMs(), 60 * 1000);
+    process.env.TENSEI_DEFERRED_POLL_MS = "200";
+    assert.equal(E.deferredPollMs(), 200);
+    assert.equal(E.batchBytes(), 4 * 1024 * 1024);
+    process.env.TENSEI_BATCH_BYTES = "0";
+    assert.equal(E.batchBytes(), 4 * 1024 * 1024, "0 이면 기본값 (||)");
+    assert.equal(E.commitFiles(), 100);
+    process.env.TENSEI_COMMIT_FILES = "3";
+    assert.equal(E.commitFiles(), 3);
+    assert.equal(core.largeBytes(), 50 * 1024 * 1024);
+    process.env.TENSEI_LARGE_BYTES = "abc";
+    assert.equal(core.largeBytes(), 50 * 1024 * 1024, "숫자가 아니면 기본값");
+
+    // 커밋 사이 최소 간격: 환경 변수를 바꾸면 commitWait 가 바로 따른다. 시각과 간격은 인자로도 줄 수 있다.
+    assert.equal(commitWait({ lastCommitAt: 1000 }, 1000), 60 * 1000);
+    process.env.TENSEI_MIN_COMMIT_GAP_MS = "0";
+    assert.equal(commitWait({ lastCommitAt: 1000 }, 1000), 0);
+    process.env.TENSEI_MIN_COMMIT_GAP_MS = "5000";
+    assert.equal(commitWait({ lastCommitAt: 1000 }, 3000), 3000);
+    assert.equal(commitWait({ lastCommitAt: 1000 }, 3000, 10 * 1000), 8000);
+    assert.equal(commitWait({ lastCommitAt: 1000, backoffUntil: 20 * 1000 }, 3000), 17 * 1000, "요청 한도로 쉬는 시간이 더 길면 그쪽");
+
+    // 일정용 시계: TENSEI_CLOCK_OFFSET_MS 를 바꾸면 clock() 과 clockLabel 의 '오늘' 이 바로 따른다
+    const before = Date.now();
+    process.env.TENSEI_CLOCK_OFFSET_MS = String(3 * 24 * 60 * 60 * 1000);
+    const c = L.clock();
+    assert.ok(c - before >= 3 * 24 * 60 * 60 * 1000 && c - Date.now() <= 3 * 24 * 60 * 60 * 1000, "시계를 돌리지 않음");
+    const d = new Date(2026, 4, 7, 9, 5);
+    assert.equal(clockLabel(d.toISOString(), d.getTime()), "09:05", "같은 날이면 시각만");
+    assert.equal(clockLabel(d.toISOString(), d.getTime() + 2 * 24 * 60 * 60 * 1000), "05-07 09:05", "다른 날이면 날짜도");
+    const nowIso = new Date().toISOString();
+    assert.match(clockLabel(nowIso), /^\d\d-\d\d \d\d:\d\d$/, "돌린 시계로는 지금이 '오늘' 이 아님");
+    delete process.env.TENSEI_CLOCK_OFFSET_MS;
+    assert.match(clockLabel(nowIso), /^\d\d:\d\d$/);
+    ok("기준값(훅 대기·예약 확인·GitLab 묶음·GitHub 파일 수·큰 세션·커밋 간격·시계)을 부를 때마다 읽음 (기본값과 0 처리 그대로)");
+
+    // 3. 큰 세션 기준: TENSEI_LARGE_BYTES 를 바꾸면 largeSessions 가 바로 따른다 (기준은 인자로도)
+    const claude = path.join(T, ".claude");
+    const sid1 = "aaaaaaaa-0000-4000-8000-000000000001", sid2 = "aaaaaaaa-0000-4000-8000-000000000002";
+    for (const [id, n] of /** @type {[string, number][]} */ ([[sid1, 3000], [sid2, 1500]])) {
+      const f = path.join(claude, "projects", "C--work", `${id}.jsonl`);
+      fs.mkdirSync(path.dirname(f), { recursive: true });
+      fs.writeFileSync(f, JSON.stringify({ type: "user", cwd: "C:\\work", message: { role: "user", content: "x".repeat(n) } }) + "\n");
+    }
+    const cfg = { ...core.loadConfig(), backend: "folder", store: path.join(T, "store"), claudeHome: claude };
+    delete process.env.TENSEI_LARGE_BYTES;
+    assert.deepEqual(largeSessions(cfg).sessions, [], "기본 기준(50MB)에서는 큰 세션이 없어야 함");
+    assert.equal(largeSessions(cfg).threshold, 50 * 1024 * 1024);
+    process.env.TENSEI_LARGE_BYTES = "2048";
+    assert.deepEqual(largeSessions(cfg).sessions.map((s) => s.sessionId), [sid1]);
+    process.env.TENSEI_LARGE_BYTES = "1024";
+    assert.deepEqual(largeSessions(cfg).sessions.map((s) => s.sessionId), [sid1, sid2], "큰 것부터");
+    assert.deepEqual(largeSessions(cfg, { threshold: 1e9 }).sessions.map((s) => s.sessionId), [], "인자로 준 기준");
+    assert.equal(largeSessions(cfg, { threshold: 1e9 }).threshold, 1e9);
+    ok("큰 세션: TENSEI_LARGE_BYTES 를 바꾸면 largeSessions 가 바로 따름 (기준은 인자로도)");
+
+    // 4. GitLab: API 주소와 묶음 크기(TENSEI_BATCH_BYTES)를 저장소를 열 때·파일을 더할 때 읽는다
+    forge = await startMockForge();
+    forge.repos.set("me/unit-env", { private: true, files: new Map(), head: null });
+    process.env.GITLAB_TOKEN = "gl-token";
+    process.env.TENSEI_GITLAB_API = `${forge.base}/gl/api/v4/`;
+    assert.equal(E.gitlabApi("example.com"), `${forge.base}/gl/api/v4`, "끝의 / 를 빼야 함");
+    assert.equal(E.gitlabApi("example.com", "https://x/api/"), "https://x/api");
+    const store = gitlabStore({ repo: "me/unit-env" });
+    const writeThree = async () => {
+      const commits = [];
+      const b = store.batch({ onCommit: (ci) => commits.push(ci.intermediate) });
+      for (const i of [1, 2, 3]) await b.put(`f${i}.txt`, Buffer.alloc(10, i));
+      await b.commit();
+      return commits;
+    };
+    process.env.TENSEI_BATCH_BYTES = "15";
+    assert.deepEqual(await writeThree(), [true, true, false], "작은 묶음 크기로 나눠 커밋하지 않음");
+    delete process.env.TENSEI_BATCH_BYTES;
+    assert.deepEqual(await writeThree(), [false], "기본 묶음 크기인데 나눠 커밋함");
+    assert.equal(forge.repos.get("me/unit-env").files.size, 3);
+    delete process.env.TENSEI_GITLAB_API;
+    assert.equal(E.gitlabApi(null), "https://gitlab.com/api/v4");
+    assert.equal(E.githubApi(), "https://api.github.com");
+    process.env.TENSEI_GITHUB_API = "http://127.0.0.1:9/gh/";
+    assert.equal(E.githubApi(), "http://127.0.0.1:9/gh");
+    ok("GitLab: API 주소·묶음 크기를 부를 때 읽음 (TENSEI_BATCH_BYTES 를 바꾸면 다음 묶음부터 나눠 커밋)");
+  } finally {
+    lock?.release();
+    await forge?.close();
+    for (const k of envKeys) {
+      if (saved[k] === undefined) delete process.env[k];
+      else process.env[k] = saved[k];
+    }
+    fs.rmSync(T, { recursive: true, force: true });
+  }
+}
+
+// ---------- 올릴 파일 정하기 (planUnits): 묶음·낱 조각, 이어 붙은 끝부분, 새로 찬 묶음, 예전 형식에서 옮기기 ----------
+{
+  const { planUnits, CHUNK, PACK, FORMAT } = await import("../lib/core.mjs");
+  const { hash } = await import("../lib/core/format.mjs");
+  // 조각은 길이만 본다 (내용은 해시로 대신한다)
+  const parts = (n, tail) => Array.from({ length: n }, (_, i) => /** @type {Buffer} */ (/** @type {any} */ ({ length: i === n - 1 && tail !== undefined ? tail : CHUNK })));
+  const hs = (n, tag = "") => Array.from({ length: n }, (_, i) => `h${i}${tag}`);
+  const keys = (r) => r.need.map((u) => u.key);
+  const packHash = (h, g) => hash(Buffer.from(h.slice(g * PACK, g * PACK + PACK).join(",")));
+
+  // 1. 새 세션 (지난 기록 없음): 묶음이 차지 않으면 낱 조각 모두, 원문 크기 그대로
+  let r = planUnits(parts(3, 100), hs(3), null);
+  assert.equal(r.packed, 0);
+  assert.deepEqual(r.committedHashes, []);
+  assert.deepEqual(keys(r), ["s0", "s1", "s2"]);
+  assert.deepEqual(r.need.map((u) => [u.chunks, u.raw]), [[[0], CHUNK], [[1], CHUNK], [[2], 100]]);
+  assert.deepEqual(r.unitHash, { s0: "h0", s1: "h1", s2: "h2" });
+
+  // 새 세션인데 다 찬 조각이 16개를 넘으면 앞 16개는 묶음 하나로
+  r = planUnits(parts(PACK + 2, 7), hs(PACK + 2), undefined);
+  assert.equal(r.packed, 1);
+  assert.deepEqual(keys(r), ["p0", `s${PACK}`, `s${PACK + 1}`]);
+  assert.deepEqual(r.need[0].chunks, Array.from({ length: PACK }, (_, i) => i));
+  assert.equal(r.need[0].raw, PACK * CHUNK);
+  assert.equal(r.unitHash.p0, packHash(hs(PACK + 2), 0));
+  assert.ok(!("s0" in r.unitHash), "묶음에 들어간 낱 조각이 남음");
+
+  // 조각이 정확히 16개 다 차 있으면 (끝부분 없음) 묶음 하나뿐
+  r = planUnits(parts(PACK), hs(PACK), null);
+  assert.equal(r.packed, 1);
+  assert.deepEqual(keys(r), ["p0"]);
+  ok("planUnits: 새 세션 — 낱 조각 모두, 다 찬 16개는 묶음 하나로 (묶음 해시는 조각 해시들의 해시)");
+
+  // 2. 끝에 이어 붙음: 바뀐 마지막 조각과 새 조각만
+  r = planUnits(parts(4, 50), hs(4), { fmt: FORMAT, packed: 0, hashes: ["h0", "h1", "h2-old"] });
+  assert.deepEqual(keys(r), ["s2", "s3"]);
+  assert.deepEqual(r.committedHashes, ["h0", "h1", "h2-old"]);
+  // 아무것도 안 바뀌었으면 올릴 것이 없다
+  r = planUnits(parts(4, 50), hs(4), { fmt: FORMAT, packed: 0, hashes: hs(4) });
+  assert.deepEqual(keys(r), []);
+  // 이미 묶음이 있고 끝부분만 바뀜: 묶음은 다시 올리지 않는다
+  const h17 = hs(PACK + 1);
+  r = planUnits(parts(PACK + 1, 9), h17, { fmt: FORMAT, packed: 1, hashes: [...h17.slice(0, PACK), "old"] });
+  assert.equal(r.packed, 1);
+  assert.deepEqual(keys(r), [`s${PACK}`]);
+  ok("planUnits: 이어 붙은 끝부분 — 바뀐 마지막 조각과 새 조각만, 이미 올린 묶음은 그대로");
+
+  // 3. 새로 찬 묶음: 지난번엔 낱 조각이던 0~15 가 이번에 묶음 하나가 된다 (해시가 같아도 묶음은 올린다)
+  r = planUnits(parts(PACK + 1, 10), h17, { fmt: FORMAT, packed: 0, hashes: h17.slice(0, PACK) });
+  assert.equal(r.packed, 1);
+  assert.deepEqual(keys(r), ["p0", `s${PACK}`]);
+  // 묶음 안 조각 하나가 바뀌었으면 (드묾) 그 묶음을 다시 올린다
+  r = planUnits(parts(PACK + 1, 10), h17, { fmt: FORMAT, packed: 1, hashes: h17.map((h, i) => (i === 3 ? "changed" : h)) });
+  assert.deepEqual(keys(r), ["p0"]);
+  // 두 번째 묶음이 새로 참
+  const h33 = hs(2 * PACK + 1);
+  r = planUnits(parts(2 * PACK + 1, 1), h33, { fmt: FORMAT, packed: 1, hashes: h33.slice(0, 2 * PACK) });
+  assert.equal(r.packed, 2);
+  assert.deepEqual(keys(r), ["p1", `s${2 * PACK}`]);
+  assert.equal(r.unitHash.p1, packHash(h33, 1));
+  ok("planUnits: 새로 찬 묶음 — 그 묶음과 새 끝부분만, 묶음 안 조각이 바뀌면 그 묶음을 다시");
+
+  // 4. 예전 형식에서 옮기기
+  // "br" (0.4 까지, 묶음 없음): 해시가 같은 낱 조각은 그대로 두고, 다 찬 16개는 묶음으로 새로 올린다
+  r = planUnits(parts(PACK + 1, 10), h17, { fmt: "br", hashes: h17 });
+  assert.deepEqual(r.committedHashes, h17);
+  assert.deepEqual(keys(r), ["p0"]);
+  r = planUnits(parts(3, 10), hs(3), { fmt: "br", packed: 5, hashes: hs(3) });
+  assert.deepEqual(keys(r), [], "br 형식의 packed 는 보지 않아야 함");
+  // ".part" (0.1·0.2 초기, 압축 없음, fmt 없음): 지난 기록과 견주지 않고 모두 새 형식으로
+  r = planUnits(parts(3, 10), hs(3), { hashes: hs(3) });
+  assert.deepEqual(r.committedHashes, []);
+  assert.deepEqual(keys(r), ["s0", "s1", "s2"]);
+  r = planUnits(parts(PACK + 1, 10), h17, { fmt: "part", packed: 1, hashes: h17 });
+  assert.deepEqual(keys(r), ["p0", `s${PACK}`]);
+  // 지난 기록의 packed 가 이상한 값이면 0 으로 (묶음을 다시 올린다)
+  r = planUnits(parts(PACK + 1, 10), h17, { fmt: FORMAT, packed: "x", hashes: h17 });
+  assert.deepEqual(keys(r), ["p0"]);
+  ok("planUnits: 예전 형식에서 옮기기 — br 은 같은 낱 조각을 두고 묶음만, .part 는 모두 새로, 이상한 packed 는 0");
+}
 
 console.log("\n단위 테스트 통과");

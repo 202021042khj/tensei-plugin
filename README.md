@@ -256,9 +256,10 @@ skills/                          /tensei, /tensei:list, /tensei:upload, /tensei:
 bin/tensei.mjs                   CLI and hook entry point
 bin/mcp-server.mjs               MCP server (no dependencies)
 lib/ui-server.mjs, ui/           local dashboard
-lib/core.mjs                     backup, list, restore, baton, encryption, chunks, deletion
-lib/uploader.mjs                 queue, background upload, interval, manual upload
-lib/stores.mjs                   store adapters: folder / github / gitlab
+lib/core.mjs, lib/core/          backup, list, restore, baton, encryption, chunks, deletion (core.mjs only re-exports the public names)
+lib/uploader.mjs, lib/upload/    queue, background upload, interval, hooks, manual upload
+lib/stores.mjs, lib/stores/      store adapters: folder / github / gitlab, tokens
+lib/local.mjs, lib/errors.mjs    local files, locks and logs; error codes
 lib/i18n.mjs, lib/messages/      message language and strings (en, ko)
 test/                            unit and end-to-end tests (mock GitHub/GitLab, temp HOME)
 ```
@@ -270,6 +271,7 @@ Issues and pull requests are welcome.
 
 ```bash
 npm test        # unit + end-to-end tests, no network, never touches your real ~/.tensei
+npm run typecheck  # JSDoc type check (tsc, checkJs); run npm install first for the dev-only TypeScript
 ```
 
 `main` is protected: open a pull request from a branch. Write commit messages (or squash-merge PR titles) as [Conventional Commits](https://www.conventionalcommits.org/): `feat: …`, `fix: …`, `feat!: …` for breaking changes. [release-please](https://github.com/googleapis/release-please) turns them into a release PR that bumps both version files and writes the release notes; merging it tags the release. Don't edit `CHANGELOG.md` or the versions by hand.

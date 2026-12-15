@@ -17,12 +17,14 @@ export function startMockForge() {
   // limits.listCap: GitHub contents API 폴더 목록을 이 개수로 자른다 (진짜 GitHub 은 1,000개).
   // limits.delayMs / delayMatch: 경로가 delayMatch(정규식, 없으면 전부)에 맞는 요청마다 이만큼 늦게 답한다 (느린 저장소).
   // limits.raceRef: 앞으로 이 횟수만큼, 브랜치를 옮기기 직전에 다른 PC가 먼저 커밋한 것처럼 만든다 (fast-forward 아님 → 422).
-  // limits.fail: { match, after } — 경로가 match 에 맞는 쓰기 요청을 after 번 받아 준 다음 한 번 502 로 실패시킨다 (업로드 도중 끊김).
-  const limits = { rateLimit: 0, listCap: Infinity, delayMs: 0, delayMatch: null, raceRef: 0, fail: null };
+  // limits.fail: { match, after } — 경로가 match 에 맞는 쓰기 요청을 after 번 받아 준 다음 한 번 500 으로 실패시킨다 (업로드 도중 끊김).
+  // limits.flaky: { match, times } — 경로가 match 에 맞는 요청을 times 번 502 로 돌려준다 (서버 일시 오류. tensei 가 다시 보내야 한다).
+  const limits = { rateLimit: 0, listCap: Infinity, delayMs: 0, delayMatch: null, raceRef: 0, fail: null, flaky: null };
   // 토큰 → 사용자. 테스트가 더하거나 고칠 수 있다 (토큰 바꾸기 확인용).
   //   write: 저장소에 쓸 수 있는지 (GitHub 저장소 응답의 permissions.push, GitLab 권한 수준 Developer 이상)
   //   scopes: GitLab 토큰 범위 (GET /personal_access_tokens/self). api 가 없으면 쓰기를 거절한다. bot: 프로젝트 액세스 토큰의 봇 사용자
   // 쓸 수 없는 토큰의 쓰기 요청은 403 으로 거절한다.
+  /** @type {{ gh: Map<any, any>, gl: Map<any, any> }} */
   const users = {
     gh: new Map([
       ["gh-token", { login: "me", name: "Me Tester", write: true }],
@@ -41,8 +43,11 @@ export function startMockForge() {
   const groups = new Set();
   const commit = (r) => {
     r.head = crypto.randomBytes(20).toString("hex");
+    r.depth = (r.depth ?? 0) + 1;
     stats.commits++;
   };
+  // 저장소 크기 (KB): 지금 파일과 이력에 남은 blob 의 크기 합. 이력 정리(부모 없는 커밋으로 force) 뒤에는 지금 파일만.
+  const sizeKb = (r) => Math.ceil(([...r.files.values(), ...(r.history ?? [])].reduce((a, b) => a + b.length, 0)) / 1024);
   const sha = (b) => crypto.createHash("sha1").update(b).digest("hex");
   const repo = (id) => repos.get(id);
   const newRepo = (priv) => ({ private: priv, files: new Map(), head: null, blobs: new Map(), trees: new Map(), commits: new Map() });
@@ -77,7 +82,12 @@ export function startMockForge() {
     const isWrite = req.method !== "GET" && req.method !== "HEAD" && !/\/(user\/repos|projects)$/.test(p);
     if (isWrite && limits.fail?.match.test(p) && limits.fail.after-- <= 0) {
       limits.fail = null;
-      return send(502, { message: "mock: injected failure" });
+      return send(500, { message: "mock: injected failure" });
+    }
+    if (limits.flaky?.match.test(p) && limits.flaky.times > 0) {
+      limits.flaky.times--;
+      stats.flaky = (stats.flaky ?? 0) + 1;
+      return send(502, { message: "mock: bad gateway" });
     }
     if (isWrite && limits.rateLimit > 0) {
       limits.rateLimit--;
@@ -114,7 +124,7 @@ export function startMockForge() {
         const r = repo(m[1]);
         if (!r) return send(404, {});
         // 브랜치 끝 커밋의 트리는 지금 파일들로 만든다 (테스트가 files 를 직접 고친 것도 들어간다).
-        if (m[2] === r.head) return send(200, { sha: r.head, tree: { sha: saveTree(r, r.files) } });
+        if (m[2] === r.head) return send(200, { sha: r.head, tree: { sha: saveTree(r, r.files) }, parents: (r.depth ?? 0) > 1 ? [{ sha: "0".repeat(40) }] : [] });
         const c = r.commits.get(m[2]);
         return c ? send(200, { sha: m[2], tree: { sha: c.tree } }) : send(404, {});
       }
@@ -166,6 +176,14 @@ export function startMockForge() {
         }
         if (!body.force && c.parents[0] !== r.head) return send(422, { message: "Update is not a fast forward" });
         const t = r.trees.get(c.tree);
+        // 이력: 부모 없는 커밋으로 옮기면(이력 정리) 이력이 끊긴다
+        if (c.parents.length) {
+          r.history = [...(r.history ?? []), ...r.files.values()];
+          r.depth = (r.depth ?? 0) + 1;
+        } else {
+          r.history = [];
+          r.depth = 1;
+        }
         r.files.clear();
         for (const [k, v] of t.files) r.files.set(k, v);
         r.head = body.sha;
@@ -176,7 +194,7 @@ export function startMockForge() {
         return send(200, { object: { sha: body.sha } });
       }
       m = gp.match(/^\/repos\/([^/]+\/[^/]+)$/);
-      if (m) return repo(m[1]) ? send(200, { private: repo(m[1]).private, default_branch: "main", permissions: { admin: m[1].startsWith(`${me.login}/`), push: canWrite(me), pull: true } }) : send(404, { message: "Not Found" });
+      if (m) return repo(m[1]) ? send(200, { private: repo(m[1]).private, size: sizeKb(repo(m[1])), default_branch: "main", permissions: { admin: m[1].startsWith(`${me.login}/`), push: canWrite(me), pull: true } }) : send(404, { message: "Not Found" });
       m = gp.match(/^\/repos\/([^/]+\/[^/]+)\/git\/ref\/heads\/main$/);
       if (m) {
         const r = repo(m[1]);
@@ -264,7 +282,7 @@ export function startMockForge() {
         return send(201, { path_with_namespace: full });
       }
       let m = gp.match(/^\/projects\/([^/]+\/[^/]+)$/);
-      if (m) return repo(m[1]) ? send(200, { visibility: repo(m[1]).private ? "private" : "public", default_branch: repo(m[1]).files.size ? "main" : null, permissions: { project_access: { access_level: me.write ? (m[1].startsWith(`${me.login}/`) ? 50 : 30) : 20 }, group_access: null } }) : send(404, {});
+      if (m) return repo(m[1]) ? send(200, { visibility: repo(m[1]).private ? "private" : "public", statistics: { repository_size: sizeKb(repo(m[1])) * 1024 }, default_branch: repo(m[1]).files.size ? "main" : null, permissions: { project_access: { access_level: me.write ? (m[1].startsWith(`${me.login}/`) ? 50 : 30) : 20 }, group_access: null } }) : send(404, {});
       m = gp.match(/^\/projects\/([^/]+\/[^/]+)\/repository\/files\/(.+?)(\/raw)?$/);
       if (m) {
         const r = repo(m[1]);
@@ -349,7 +367,7 @@ export function startMockForge() {
 
   return new Promise((resolve) => {
     server.listen(0, "127.0.0.1", () => {
-      const { port } = server.address();
+      const { port } = /** @type {import("node:net").AddressInfo} */ (server.address());
       resolve({ base: `http://127.0.0.1:${port}`, repos, stats, limits, users, groups, close: () => new Promise((r) => server.close(r)) });
     });
   });

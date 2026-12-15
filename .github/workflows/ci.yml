@@ -28,6 +28,11 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: ${{ matrix.node }}
+      # 타입 검사용 개발 도구(typescript)만 설치한다. 플러그인 실행에는 의존성이 없다.
+      - name: Install dev tools
+        run: npm ci
+      - name: Type check
+        run: npm run typecheck
       - name: Unit tests
         run: node test/unit.mjs
       - name: End-to-end tests

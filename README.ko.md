@@ -256,9 +256,10 @@ skills/                          /tensei, /tensei:list, /tensei:upload, /tensei:
 bin/tensei.mjs                   CLI 와 훅 진입점
 bin/mcp-server.mjs               MCP 서버 (의존성 없음)
 lib/ui-server.mjs, ui/           로컬 대시보드
-lib/core.mjs                     백업·목록·복원·바통·암호화·조각·지우기
-lib/uploader.mjs                 대기열·백그라운드 업로드·간격·직접 올리기
-lib/stores.mjs                   저장소 어댑터: folder / github / gitlab
+lib/core.mjs, lib/core/          백업·목록·복원·바통·암호화·조각·지우기 (core.mjs 는 바깥에 보이는 이름만 내보냄)
+lib/uploader.mjs, lib/upload/    대기열·백그라운드 업로드·간격·훅·직접 올리기
+lib/stores.mjs, lib/stores/      저장소 어댑터: folder / github / gitlab, 토큰
+lib/local.mjs, lib/errors.mjs    로컬 파일·잠금·로그, 오류 코드
 lib/i18n.mjs, lib/messages/      메시지 언어와 문구 (en, ko)
 test/                            단위·e2e 테스트 (가짜 GitHub/GitLab, 임시 HOME)
 ```
@@ -270,6 +271,7 @@ test/                            단위·e2e 테스트 (가짜 GitHub/GitLab, �
 
 ```bash
 npm test        # 단위 + e2e 테스트. 네트워크를 쓰지 않고, 실제 ~/.tensei 를 건드리지 않습니다
+npm run typecheck  # JSDoc 타입 검사 (tsc, checkJs). 개발용 TypeScript 는 먼저 npm install 로 설치합니다
 ```
 
 `main` 은 보호되어 있으니 브랜치에서 PR 을 올리세요. 커밋 메시지(Squash 로 합치면 PR 제목)는 [Conventional Commits](https://www.conventionalcommits.org/) 형식으로 씁니다: `feat: …`, `fix: …`, 호환이 깨지면 `feat!: …`. [release-please](https://github.com/googleapis/release-please) 가 이를 모아 두 버전 파일을 올리고 릴리스 노트를 쓴 릴리스 PR 을 열고, 그 PR 을 합치면 릴리스 태그가 붙습니다. `CHANGELOG.md` 와 버전은 손으로 고치지 마세요.
