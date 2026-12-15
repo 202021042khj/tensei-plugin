@@ -25,7 +25,7 @@ jobs:
         node: [18, 22]
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: ${{ matrix.node }}
       # 타입 검사용 개발 도구(typescript)만 설치한다. 플러그인 실행에는 의존성이 없다.
