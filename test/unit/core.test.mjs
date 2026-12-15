@@ -7,7 +7,7 @@ import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import os from "node:os";
 import path from "node:path";
-import { PREVIEW_TURNS, cleanDevice, thisDevice, cleanTitle, intervalLabel, parseInterval, previewLocalFile, previewTurns, resolveTitle, resumeCommand, timeAgo, transcriptTitle } from "../../lib/core.mjs";
+import { PREVIEW_TURNS, cleanDevice, thisDevice, cleanTitle, intervalLabel, parseInterval, previewLocalFile, previewTurns, resolveTitle, resumeCommand, splitMoved, timeAgo, transcriptTitle } from "../../lib/core.mjs";
 import { ok } from "../helpers/ok.mjs";
 
 // 메시지 언어는 한국어로 고정한다 (i18n.test.mjs 의 '메시지 언어' 에서만 바꿔 본다).
@@ -168,4 +168,20 @@ test("PC의 운영체제·홈 폴더 (index.device)", async () => {
   assert.deepEqual(cleanDevice({ platform: 3, home: "" }), { platform: null, home: null }, "형식이 틀린 값은 null");
   assert.deepEqual(cleanDevice("x"), { platform: null, home: null });
   console.log("✓ PC의 운영체제·홈 폴더: thisDevice, 예전·깨진 기록은 null");
+});
+
+test("넘어간 세션 나누기: movedTo 가 있는 것만 빼고, 넘어간 PC는 한 번씩", () => {
+  const list = [
+    { sessionId: "a", holder: "pcA" },
+    { sessionId: "b", holder: "pcB", movedTo: "pcB" },
+    { sessionId: "c", holder: "pcB", movedTo: "pcB" },
+    { sessionId: "d", holder: "pcC", from: "pcB" },
+    { sessionId: "e", holder: "pcC", movedTo: "pcC" },
+  ];
+  const r = splitMoved(list);
+  assert.deepEqual(r.shown.map((s) => s.sessionId), ["a", "d"]);
+  assert.deepEqual(r.moved.map((s) => s.sessionId), ["b", "c", "e"]);
+  assert.deepEqual(r.holders, ["pcB", "pcC"]);
+  assert.deepEqual(splitMoved([]), { shown: [], moved: [], holders: [] });
+  ok("넘어간 세션 나누기");
 });

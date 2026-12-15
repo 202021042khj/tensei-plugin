@@ -4,7 +4,7 @@ import { describe, test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { useForge, root, cwdA, ok, sh, shAll, mcpCall, cleanup, workersIdle, uploadNotice, twoPcs, transcript, say } from "../helpers/e2e.mjs";
+import { useForge, root, cwdA, ok, sh, shAll, mcpCall, cleanup, workersIdle, waitFor, uploadNotice, twoPcs, transcript, say } from "../helpers/e2e.mjs";
 
 const forge = await useForge();
 
@@ -88,6 +88,9 @@ describe("자동 백업 간격", () => {
           if (Date.now() > until) throw new Error("예약 프로세스가 끝나지 않음");
           await new Promise((r) => setTimeout(r, 100));
         }
+        // 예약 프로세스는 잠금을 푼 뒤에 업로드를 시작한다. 느린 PC에서는 그 사이 아무것도 돌지 않는 것처럼 보이므로,
+        // 잠금이 풀린 것만 보지 않고 커밋이 실제로 생길 때까지 기다린 뒤 일이 끝나기를 본다.
+        await waitFor(() => commits() > c2, "예약한 세션 끝 업로드의 커밋");
         await workersIdle(A);
         assert.equal(commits() - c2, 1, "예약한 세션 끝 업로드가 커밋 하나가 아님");
         assert.match(await run(A, "list", "pcA"), /s1 .*\(3개\)/);

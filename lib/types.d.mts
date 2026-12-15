@@ -154,6 +154,35 @@ export interface Baton {
   [k: string]: any;
 }
 
+// ---------- 목록 (lib/core/sessions.mjs) ----------
+
+/** listMachines() 의 PC 하나 */
+export interface MachineEntry {
+  machine: string;
+  isThisMachine: boolean;
+  /** 자동 백업 간격(분). 모르면 null */
+  interval: number | null;
+  platform: string | null;
+  home: string | null;
+  /** 이 PC 아래에 보이는 세션 수 (다른 PC로 넘어간 세션은 뺀다). 인덱스를 못 읽으면 null */
+  sessions: number | null;
+  /** 다른 PC로 넘어가 이 PC 아래에서 뺀 세션 수 */
+  movedAway: number;
+  /** 인덱스를 못 읽은 이유 */
+  error?: string;
+}
+
+/** listSessions() 의 세션 하나 (인덱스의 값에 바통 정보를 붙인 것) */
+export interface SessionListItem extends SessionMeta {
+  sessionId: string;
+  /** 지금 바통을 가진 PC (바통이 없으면 목록의 PC) */
+  holder: string;
+  /** 바통을 가진 다른 PC가 이미 자기 사본을 올렸다: 그 PC 이름. 목록은 이 세션을 숨긴다 (지금 사본은 그쪽에 있다) */
+  movedTo?: string;
+  /** 바통이 넘어온 PC (목록의 PC가 바통을 가졌고, 넘어온 PC가 목록의 PC가 아닐 때만) */
+  from?: string;
+}
+
 // ---------- 로컬 파일 (~/.tensei) ----------
 
 /** queue/<세션 ID>.json: 올릴 세션 대기열 항목 (lib/upload/queue.mjs) */

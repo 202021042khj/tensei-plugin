@@ -17,6 +17,7 @@ If the user typed `/tensei:list` with a computer name, it is here: "$ARGUMENTS".
 1. If the user's machine name might not match exactly, call `tensei_machines` first and map their words to a listed name (say which one you picked).
 2. Call `tensei_list_sessions` with that machine.
 3. Show a numbered list, newest first: time, project folder (last part of `cwd`), title, message count, and the baton holder when it is not that machine. Keep IDs out of the main text; the user picks by number.
+   A session that came over from another computer has `from`; mention it briefly ("from <from>"). Sessions that moved on to another computer are hidden (that computer's list has the current copy); if the tool adds a line saying so, pass it on in one line.
 4. If many sessions have no title (`(no title)` / `(제목 없음)`) or a long first prompt as the title (`titleSource` `first-message` or `none`), add one short line after the list: sessions can be named with `/rename <title>` in Claude Code (picked up at the next backup) or `/tensei:upload <title>` (uploads now), or renamed in the dashboard (`/tensei`) on the computer that uploaded them.
 
 ## Titles

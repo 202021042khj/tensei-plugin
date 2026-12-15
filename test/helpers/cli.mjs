@@ -19,7 +19,7 @@ export function shAll(script, args, env, input = undefined) {
 /** @returns {Promise<string>} */
 export const sh = async (script, args, env, input = undefined) => (await shAll(script, args, env, input)).stdout;
 
-// MCP 도구 하나를 부른다. 반환: { isError, text, json }
+// MCP 도구 하나를 부른다. 반환: { isError, text, json, notes } (notes: 결과 뒤에 덧붙인 글들)
 export async function mcpCall(env, name, args = {}) {
   const out = await sh("mcp-server.mjs", [], env, [
     { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "t", version: "0" } } },
@@ -34,7 +34,7 @@ export async function mcpCall(env, name, args = {}) {
   } catch {
     /* 오류 문장 */
   }
-  return { isError: !!r.isError, text, json };
+  return { isError: !!r.isError, text, json, notes: r.content.slice(1).map((c) => c.text) };
 }
 
 // 테스트용 PC 환경. 실제 사용자의 키·토큰·저장소 설정이 섞이지 않게 tensei 관련 변수를 모두 지운다.
