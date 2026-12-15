@@ -263,7 +263,7 @@ async function withTokenPrompt(run, cfg) {
         if (!token) throw e;
         try {
           await changeToken({ ...cfg, backend }, { backend, token, host });
-          warn(t("cli.token.saved"));
+          warn(t("cli.token.savedSetup"));
           break;
         } catch (err) {
           // 토큰 값은 오류 문구에 들어가지 않는다 (changeToken 이 넣지 않는다)
@@ -444,31 +444,34 @@ async function upload(cfg) {
       const s = t("cli.upload.progress", { id, done, total });
       if (s !== last && total) warn((last = s));
     },
-    onResult: ({ sessionId: id, result: r }) => {
-      if (r.status === "uploaded") {
-        // written 0 이어도 committed 면 제목 등 세션 정보만 바꿔 커밋한 것이다.
-        if (r.revived) print(t("cli.upload.revived", { id }));
-        print(
-          r.written
-            ? t("cli.upload.uploaded", { id, label: r.label, messages: r.meta.messages, written: r.written })
-            : r.committed
-              ? t("cli.upload.titleOnly", { id })
-              : t("cli.upload.already", { id }),
-        );
-        if (id === sessionId && core.cleanTitle(title)) print(t("cli.upload.title", { title: r.meta.title }));
-      }
-      else if (r.status === "unchanged") print(t("cli.upload.already", { id }));
-      else if (r.status === "held-elsewhere") print(t("cli.upload.held", { id, holder: r.baton.holder }));
-      else if (r.status === "key-changed" || r.status === "machine-deleted") print(t("cli.upload.warn", { message: describe(r) }));
-      else if (r.status === "deleted") print(t("cli.upload.warnId", { id, message: core.sessionDeletedHelp() }));
-      else if (r.status === "no-transcript") print(t("cli.upload.noTranscript", { id }));
-      else {
-        print(t("cli.upload.failed", { id, message: r.message || r.msg ? describe(r) : t("upload.failedDefault") }));
-        process.exitCode = 1;
-      }
-    },
+    onResult: ({ sessionId: id, result: r }) => printUploadResult(id, r, sessionId, title),
   });
   if (r.nothing) print(r.noClaude ? t("cli.upload.noClaude", { dir: path.join(cfg.claudeHome, "projects") }) : t("cli.upload.nothing"));
+}
+
+// 세션 하나의 올리기 결과를 알린다. sessionId·title: 명령에 준 세션과 제목 (그 세션이면 붙인 제목도 알린다)
+function printUploadResult(id, r, sessionId, title) {
+  if (r.status === "uploaded") {
+    // written 0 이어도 committed 면 제목 등 세션 정보만 바꿔 커밋한 것이다.
+    if (r.revived) print(t("cli.upload.revived", { id }));
+    print(
+      r.written
+        ? t("cli.upload.uploaded", { id, label: r.label, messages: r.meta.messages, written: r.written })
+        : r.committed
+          ? t("cli.upload.titleOnly", { id })
+          : t("cli.upload.already", { id }),
+    );
+    if (id === sessionId && core.cleanTitle(title)) print(t("cli.upload.title", { title: r.meta.title }));
+  }
+  else if (r.status === "unchanged") print(t("cli.upload.already", { id }));
+  else if (r.status === "held-elsewhere") print(t("cli.upload.held", { id, holder: r.baton.holder }));
+  else if (r.status === "key-changed" || r.status === "machine-deleted") print(t("cli.upload.warn", { message: describe(r) }));
+  else if (r.status === "deleted") print(t("cli.upload.warnId", { id, message: core.sessionDeletedHelp() }));
+  else if (r.status === "no-transcript") print(t("cli.upload.noTranscript", { id }));
+  else {
+    print(t("cli.upload.failed", { id, message: r.message || r.msg ? describe(r) : t("upload.failedDefault") }));
+    process.exitCode = 1;
+  }
 }
 
 // 자동 백업 간격과 메시지 언어 보기·바꾸기. 언어는 저장소를 설정하기 전에도 바꿀 수 있다.
@@ -551,37 +554,8 @@ async function main() {
       return link();
     case "rekey":
       return rekey(cfg);
-    case "status": {
-      const s = cfg.backend ? core.openStore(cfg) : null;
-      const up = cfg.backend ? await import("../lib/uploader.mjs") : null;
-      // 다른 PC가 대시보드에서 이 PC의 자동 백업 간격을 바꿔 두었으면 먼저 받아 쓴다 (실패해도 이 PC의 설정으로 보여 준다)
-      if (up) {
-        await up.syncSettings(cfg, { timeoutMs: 5000 });
-        cfg = core.loadConfig();
-      }
-      const sched = up?.scheduleInfo(cfg);
-      return print({
-        machine: cfg.machine,
-        backend: cfg.backend,
-        store: s?.label ?? null,
-        encrypted: !!cfg.key,
-        token: await tokenInfo(cfg),
-        config: core.CONFIG_PATH,
-        // 메시지 언어: { setting: ko | en | auto, lang, source }
-        lang: core.langInfo({}, cfg),
-        ...(sched
-          ? {
-              autoBackup: scheduleLine(up, sched, false),
-              interval: sched.interval,
-              nextAutoBackupAt: sched.interval ? sched.nextAutoAt : null,
-              pendingSessions: sched.pending.length,
-              ...(sched.backoffUntil ? { rateLimitedUntil: sched.backoffUntil } : {}),
-              // 이 PC가 저장소에서 지워졌다 (다시 연결하기 전에는 아무것도 올리지 않는다)
-              ...(sched.machineDeleted ? { machineDeleted: true, warning: core.machineDeletedHelp(cfg.machine) } : {}),
-            }
-          : {}),
-      });
-    }
+    case "status":
+      return statusCmd(cfg);
     case "machines":
       return print(await core.listMachines(cfg));
     case "list":
@@ -604,26 +578,93 @@ async function main() {
       return config(cfg);
     case "delete":
       return del(cfg);
-    case "ui": {
-      const { startUi } = await import("../lib/ui-server.mjs");
-      // 대시보드의 '끄기' 버튼으로 서버가 닫히면 이 명령도 끝낸다.
-      const ui = await startUi({
-        port: Number(flag("port")) || 4377,
-        open: !rest.includes("--no-open"),
-        onStop: () => {
-          print(t("cli.ui.stopped"));
-          process.exit(0);
-        },
-      });
-      print(t("cli.ui.running", { url: ui.url }));
-      return new Promise(() => {}); // 계속 실행
+    // 자동 백업에서 빼기 / 다시 넣기: tensei exclude <세션 ID>, tensei include <세션 ID>. 인자 없는 exclude 는 큰 세션·뺀 세션 목록.
+    case "exclude":
+    case "include":
+      return excludeCmd(cfg, pos);
+    // 저장소 크기
+    case "size": {
+      const r = await core.storeSize(cfg);
+      return print(t(r.bytes == null ? "cli.size.unknown" : r.warn ? "cli.size.warn" : "cli.size.line", { label: r.label, mb: r.bytes == null ? "" : (r.bytes / 1048576).toFixed(1), limitMb: r.limit ? Math.round(r.limit / 1048576) : "" }));
     }
+    // 이력 정리 (GitHub): tensei compact --yes
+    case "compact": {
+      if (!rest.includes("--yes")) return print(t("cli.compact.confirm"));
+      const r = await core.compactStore(cfg);
+      return print(r.compacted ? t("cli.compact.done", { before: r.before, after: r.after }) : t("cli.compact.nothing"));
+    }
+    case "ui":
+      return uiCmd();
     case "hook":
       return hook(pos[0]);
     default:
       print(t("cli.usage"));
       process.exitCode = 1;
   }
+}
+
+// tensei status: 이 PC의 설정·저장소·토큰·언어·자동 백업 상태
+async function statusCmd(cfg) {
+  const s = cfg.backend ? core.openStore(cfg) : null;
+  const up = cfg.backend ? await import("../lib/uploader.mjs") : null;
+  // 다른 PC가 대시보드에서 이 PC의 자동 백업 간격을 바꿔 두었으면 먼저 받아 쓴다 (실패해도 이 PC의 설정으로 보여 준다)
+  if (up) {
+    await up.syncSettings(cfg, { timeoutMs: 5000 });
+    cfg = core.loadConfig();
+  }
+  const sched = up?.scheduleInfo(cfg);
+  return print({
+    machine: cfg.machine,
+    backend: cfg.backend,
+    store: s?.label ?? null,
+    encrypted: !!cfg.key,
+    token: await tokenInfo(cfg),
+    config: core.configPath(),
+    // 메시지 언어: { setting: ko | en | auto, lang, source }
+    lang: core.langInfo({}, cfg),
+    ...(sched
+      ? {
+          autoBackup: scheduleLine(up, sched, false),
+          interval: sched.interval,
+          nextAutoBackupAt: sched.interval ? sched.nextAutoAt : null,
+          pendingSessions: sched.pending.length,
+          ...(sched.backoffUntil ? { rateLimitedUntil: sched.backoffUntil } : {}),
+          // 이 PC가 저장소에서 지워졌다 (다시 연결하기 전에는 아무것도 올리지 않는다)
+          ...(sched.machineDeleted ? { machineDeleted: true, warning: core.machineDeletedHelp(cfg.machine) } : {}),
+        }
+      : {}),
+  });
+}
+
+// tensei exclude|include <세션 ID>. 인자 없는 exclude 는 큰 세션·뺀 세션 목록.
+async function excludeCmd(cfg, pos) {
+  const up = await import("../lib/uploader.mjs");
+  if (!pos[0]) {
+    if (cmd === "include") throw new Error(t("cli.exclude.needId"));
+    const { threshold, sessions } = up.largeSessions(cfg);
+    print(t("cli.exclude.listHead", { mb: Math.round(threshold / 1048576) }));
+    for (const s of sessions) print(t("cli.exclude.row", { sessionId: s.sessionId, mb: (s.bytes / 1048576).toFixed(1), state: t(s.excluded ? "cli.exclude.stateOff" : "cli.exclude.stateOn"), first: s.uploaded ? "" : t("cli.exclude.first"), cwd: s.cwd ?? "" }));
+    if (!sessions.length) print(t("cli.exclude.none"));
+    return;
+  }
+  const r = up.setExcluded(cfg, pos[0], cmd === "exclude");
+  return print(t(r.excluded ? "cli.exclude.done" : "cli.exclude.undone", { sessionId: r.sessionId }));
+}
+
+// tensei ui: 대시보드를 띄우고 계속 실행한다.
+async function uiCmd() {
+  const { startUi } = await import("../lib/ui-server.mjs");
+  // 대시보드의 '끄기' 버튼으로 서버가 닫히면 이 명령도 끝낸다.
+  const ui = await startUi({
+    port: Number(flag("port")) || 4377,
+    open: !rest.includes("--no-open"),
+    onStop: () => {
+      print(t("cli.ui.stopped"));
+      process.exit(0);
+    },
+  });
+  print(t("cli.ui.running", { url: ui.url }));
+  return new Promise(() => {}); // 계속 실행
 }
 
 main().catch((e) => {
