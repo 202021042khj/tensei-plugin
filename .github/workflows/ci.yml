@@ -34,9 +34,9 @@ jobs:
       - name: Type check
         run: npm run typecheck
       - name: Unit tests
-        run: node test/unit.mjs
+        run: npm run test:unit
       - name: End-to-end tests
-        run: node test/e2e.mjs
+        run: npm run test:e2e
 
   # plugin.json 과 package.json 의 버전이 어긋나면 Claude Code 가 업데이트를 놓친다.
   versions:

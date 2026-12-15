@@ -19,7 +19,9 @@ export function startMockForge() {
   // limits.raceRef: 앞으로 이 횟수만큼, 브랜치를 옮기기 직전에 다른 PC가 먼저 커밋한 것처럼 만든다 (fast-forward 아님 → 422).
   // limits.fail: { match, after } — 경로가 match 에 맞는 쓰기 요청을 after 번 받아 준 다음 한 번 500 으로 실패시킨다 (업로드 도중 끊김).
   // limits.flaky: { match, times } — 경로가 match 에 맞는 요청을 times 번 502 로 돌려준다 (서버 일시 오류. tensei 가 다시 보내야 한다).
-  const limits = { rateLimit: 0, listCap: Infinity, delayMs: 0, delayMatch: null, raceRef: 0, fail: null, flaky: null };
+  // limits.gate: { match, minBytes, open } — 경로가 match 에 맞고 본문이 minBytes 이상인 요청(조각·묶음 올리기)을 open(Promise)이 풀릴 때까지 붙잡는다.
+  //   업로드가 '올리는 중'인 동안 다른 일(지우기·이름 바꾸기)을 확실히 끼워 넣으려고 쓴다. 이름 바꾸기·지우기의 요청은 작아 붙잡히지 않는다.
+  const limits = { rateLimit: 0, listCap: Infinity, delayMs: 0, delayMatch: null, raceRef: 0, fail: null, flaky: null, gate: null };
   // 토큰 → 사용자. 테스트가 더하거나 고칠 수 있다 (토큰 바꾸기 확인용).
   //   write: 저장소에 쓸 수 있는지 (GitHub 저장소 응답의 permissions.push, GitLab 권한 수준 Developer 이상)
   //   scopes: GitLab 토큰 범위 (GET /personal_access_tokens/self). api 가 없으면 쓰기를 거절한다. bot: 프로젝트 액세스 토큰의 봇 사용자
@@ -61,6 +63,11 @@ export function startMockForge() {
   const server = http.createServer(async (req, res) => {
     stats.requests++;
     if (limits.delayMs && (!limits.delayMatch || limits.delayMatch.test(req.url))) await new Promise((r) => setTimeout(r, limits.delayMs));
+    const gate = limits.gate;
+    if (gate && gate.match.test(req.url) && Number(req.headers["content-length"] ?? 0) >= gate.minBytes) {
+      stats.held = (stats.held ?? 0) + 1;
+      await gate.open;
+    }
     const chunks = [];
     try {
       for await (const c of req) chunks.push(c);
@@ -368,7 +375,8 @@ export function startMockForge() {
   return new Promise((resolve) => {
     server.listen(0, "127.0.0.1", () => {
       const { port } = /** @type {import("node:net").AddressInfo} */ (server.address());
-      resolve({ base: `http://127.0.0.1:${port}`, repos, stats, limits, users, groups, close: () => new Promise((r) => server.close(r)) });
+      // server: 테스트 도우미(test/helpers/forge.mjs)가 unref 해, 닫지 못해도 프로세스가 끝나게 한다.
+      resolve({ base: `http://127.0.0.1:${port}`, repos, stats, limits, users, groups, server, close: () => new Promise((r) => server.close(r)) });
     });
   });
 }

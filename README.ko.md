@@ -261,7 +261,8 @@ lib/uploader.mjs, lib/upload/    대기열·백그라운드 업로드·간격·�
 lib/stores.mjs, lib/stores/      저장소 어댑터: folder / github / gitlab, 토큰
 lib/local.mjs, lib/errors.mjs    로컬 파일·잠금·로그, 오류 코드
 lib/i18n.mjs, lib/messages/      메시지 언어와 문구 (en, ko)
-test/                            단위·e2e 테스트 (가짜 GitHub/GitLab, 임시 HOME)
+test/unit/, test/e2e/            영역마다 하나인 node:test 파일 (가짜 GitHub/GitLab, 임시 HOME). 도우미는 test/helpers/
+scripts/run-tests.mjs            테스트 실행기: 테스트 파일마다 따로 프로세스로 돌림
 ```
 </details>
 
@@ -270,9 +271,15 @@ test/                            단위·e2e 테스트 (가짜 GitHub/GitLab, �
 이슈와 PR 을 환영합니다.
 
 ```bash
-npm test        # 단위 + e2e 테스트. 네트워크를 쓰지 않고, 실제 ~/.tensei 를 건드리지 않습니다
+npm test                 # 단위 + e2e 테스트. 네트워크를 쓰지 않고, 실제 ~/.tensei 를 건드리지 않습니다
+npm run test:unit        # 단위 테스트만
+npm run test:e2e         # e2e 테스트만
+npm test -- rename       # 경로에 "rename" 이 든 테스트 파일만
+node --test test/e2e/rename.test.mjs  # 파일 하나를 바로
 npm run typecheck  # JSDoc 타입 검사 (tsc, checkJs). 개발용 TypeScript 는 먼저 npm install 로 설치합니다
 ```
+
+테스트 파일마다 따로 프로세스로 돌기 때문에 한 파일이 실패해도 나머지는 계속 돌고, 마지막에 통과·실패한 파일을 정리해 보여 줍니다. e2e 파일을 몇 개씩 함께 돌릴지는 `TENSEI_TEST_JOBS` 로 정합니다. 테스트 구성은 [test/README.md](test/README.md) 를 보세요.
 
 `main` 은 보호되어 있으니 브랜치에서 PR 을 올리세요. 커밋 메시지(Squash 로 합치면 PR 제목)는 [Conventional Commits](https://www.conventionalcommits.org/) 형식으로 씁니다: `feat: …`, `fix: …`, 호환이 깨지면 `feat!: …`. [release-please](https://github.com/googleapis/release-please) 가 이를 모아 두 버전 파일을 올리고 릴리스 노트를 쓴 릴리스 PR 을 열고, 그 PR 을 합치면 릴리스 태그가 붙습니다. `CHANGELOG.md` 와 버전은 손으로 고치지 마세요.
 

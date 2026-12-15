@@ -585,7 +585,7 @@ async function main() {
     // 저장소 크기
     case "size": {
       const r = await core.storeSize(cfg);
-      return print(t(r.bytes == null ? "cli.size.unknown" : r.warn ? "cli.size.warn" : "cli.size.line", { label: r.label, mb: r.bytes == null ? "" : (r.bytes / 1048576).toFixed(1), limitMb: r.limit ? Math.round(r.limit / 1048576) : "" }));
+      return print(t(r.bytes == null ? "cli.size.unknown" : r.warn ? "cli.size.warn" : r.limit ? "cli.size.line" : "cli.size.noLimit", { label: r.label, mb: r.bytes == null ? "" : (r.bytes / 1048576).toFixed(1), limitMb: r.limit ? Math.round(r.limit / 1048576) : "" }));
     }
     // 이력 정리 (GitHub): tensei compact --yes
     case "compact": {
